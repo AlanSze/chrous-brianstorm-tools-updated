@@ -3,7 +3,8 @@ import fs from "fs";
 import path from "path";
 import { DEMO_CODE, DEMO_HOST_KEY } from "@/lib/demo";
 import { ChorusError } from "@/lib/errors";
-import { groupLocally, liveConcepts } from "@/lib/group";
+import { liveConcepts } from "@/lib/group";
+import { groupLocallyWithLens, isLensId, lensById, publicLenses } from "@/lib/lenses";
 import { groupWithModel, llmConfig } from "@/lib/llm";
 import { SAMPLE_LINES, SAMPLE_PROMPT, SAMPLE_TITLE, type SampleLine } from "@/lib/sample";
 import {
@@ -18,6 +19,7 @@ import type {
   Concept,
   CreateRoomInput,
   HostSnapshot,
+  LensId,
   OpenSortRaceInput,
   RoundKind,
   RoundStatus,
@@ -100,6 +102,17 @@ function emptyDb(): DB {
   return { rooms: [], rounds: [], participants: [], responses: [], analyses: [], sortRuns: [] };
 }
 
+function normalizeAnalysis(raw: Analysis): Analysis {
+  const lens = lensById(raw.lensId);
+  return {
+    ...raw,
+    lensId: lens.id,
+    layout: raw.layout ?? lens.layout,
+    bucketLabels: raw.bucketLabels ?? null,
+    pairs: raw.pairs ?? [],
+  };
+}
+
 function normalizeDb(raw: DB): DB {
   return {
     rooms: raw.rooms ?? [],
@@ -110,9 +123,18 @@ function normalizeDb(raw: DB): DB {
     })),
     participants: raw.participants ?? [],
     responses: raw.responses ?? [],
-    analyses: raw.analyses ?? [],
+    analyses: (raw.analyses ?? []).map((analysis) => normalizeAnalysis(analysis)),
     sortRuns: raw.sortRuns ?? [],
   };
+}
+
+function analysisForRound(db: DB, roundId: string, preferred?: LensId | null) {
+  const rows = db.analyses.filter((item) => item.roundId === roundId);
+  if (preferred) {
+    const match = [...rows].reverse().find((item) => item.lensId === preferred);
+    if (match) return match;
+  }
+  return rows.at(-1) ?? null;
 }
 
 function writeDb(db: DB) {
@@ -293,14 +315,20 @@ function insertDemo(db: DB, mode: "full" | "shell") {
   const items = db.responses
     .filter((response) => response.roundId === round.id && !response.hidden)
     .map((response) => ({ id: response.id, text: response.text }));
+  const lens = lensById("themes");
+  const draft = groupLocallyWithLens(lens, round.prompt, items, null);
   db.analyses.push({
-    ...groupLocally(round.prompt, items),
+    ...draft,
+    pairs: draft.pairs ?? [],
     id: rid("an"),
     roundId: round.id,
     createdAt: now,
     source: "local",
     model: null,
     warning: null,
+    lensId: lens.id,
+    layout: lens.layout,
+    bucketLabels: null,
   });
 }
 
@@ -413,7 +441,7 @@ function roundViews(db: DB, room: Room) {
     .filter((round) => round.roomId === room.id)
     .sort((a, b) => a.index - b.index)
     .map((round) => {
-      const analysis = db.analyses.find((item) => item.roundId === round.id) ?? null;
+      const analysis = analysisForRound(db, round.id);
       const cloud =
         round.kind === "sort_race"
           ? { concepts: [], freshCount: 0 }
@@ -722,7 +750,7 @@ export function studentView(code: string, token: string | null): StudentSnapshot
   const mine = participant
     ? db.responses.filter((response) => response.participantId === participant.id)
     : [];
-  const analysis = db.analyses.find((item) => item.roundId === round.id) ?? null;
+  const analysis = analysisForRound(db, round.id);
   const visible = visibleItems(db, round.id);
   const cloud =
     round.kind === "sort_race"
@@ -815,6 +843,7 @@ export function hostView(code: string, hostKey: string): HostSnapshot {
         };
       }),
     analyses: db.analyses.filter((analysis) => rounds.some((round) => round.id === analysis.roundId)),
+    lenses: publicLenses(),
     llm: { configured: llmConfig().configured, model: llmConfig().model },
     replay:
       replay && replay.code === room.code
@@ -823,7 +852,12 @@ export function hostView(code: string, hostKey: string): HostSnapshot {
   };
 }
 
-export async function analyzeRound(code: string, hostKey: string, roundId?: string | null) {
+export async function analyzeRound(
+  code: string,
+  hostKey: string,
+  roundId?: string | null,
+  options?: { lensId?: string | null; buckets?: string[] | null },
+) {
   const db = readDb();
   const room = mustHost(db, code, hostKey);
   const round = roundId
@@ -833,26 +867,50 @@ export async function analyzeRound(code: string, hostKey: string, roundId?: stri
   if (round.kind === "sort_race") {
     throw new ChorusError("Sort races do not use AI grouping. Read the standings and common errors.", 400);
   }
+  const lens = lensById(isLensId(options?.lensId) ? options?.lensId : "themes");
+  let bucketLabels: string[] | null = null;
+  if (lens.needsCustomBuckets) {
+    bucketLabels = (options?.buckets ?? [])
+      .map((label) => label.replace(/\s+/g, " ").trim())
+      .filter(Boolean)
+      .slice(0, 5);
+    if (bucketLabels.length < 2 || bucketLabels.length > 5) {
+      throw new ChorusError("Custom buckets need between 2 and 5 labels.", 400);
+    }
+    const unique = new Set(bucketLabels.map((label) => label.toLowerCase()));
+    if (unique.size !== bucketLabels.length) {
+      throw new ChorusError("Each bucket needs a different name.", 400);
+    }
+  } else if (lens.fixedBuckets) {
+    bucketLabels = [...lens.fixedBuckets];
+  }
   const items = visibleItems(db, round.id);
   if (items.length < 2) {
     throw new ChorusError("Wait for at least two visible responses before grouping.", 400);
   }
-  const modelResult = await groupWithModel(round.prompt, items);
-  const draft = modelResult.draft ?? groupLocally(round.prompt, items);
+  const modelResult = await groupWithModel(round.prompt, items, { lens, bucketLabels });
+  const draft =
+    modelResult.draft ?? groupLocallyWithLens(lens, round.prompt, items, bucketLabels);
   const analysis: Analysis = {
     ...draft,
+    pairs: draft.pairs ?? [],
     id: rid("an"),
     roundId: round.id,
     createdAt: Date.now(),
     source: modelResult.draft ? "llm" : "local",
     model: modelResult.model,
     warning: modelResult.draft ? null : modelResult.warning,
+    lensId: lens.id,
+    layout: lens.layout,
+    bucketLabels,
   };
   return updateDb((next) => {
     if (!next.rounds.some((item) => item.id === round.id)) {
       throw new ChorusError("That round is not in this room.", 404);
     }
-    next.analyses = next.analyses.filter((item) => item.roundId !== round.id);
+    next.analyses = next.analyses.filter(
+      (item) => !(item.roundId === round.id && item.lensId === lens.id),
+    );
     next.analyses.push(analysis);
     return analysis;
   });

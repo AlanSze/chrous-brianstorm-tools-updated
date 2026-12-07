@@ -1,9 +1,17 @@
 import type { HostSnapshot } from "@/lib/types";
 
-export function discussionMarkdown(snapshot: HostSnapshot, roundId: string): string {
+export function discussionMarkdown(
+  snapshot: HostSnapshot,
+  roundId: string,
+  lensId?: string | null,
+): string {
   const round = snapshot.rounds.find((item) => item.id === roundId) ?? snapshot.rounds.at(-1);
   if (!round) return `# ${snapshot.room.title}\n`;
-  const analysis = snapshot.analyses.find((item) => item.roundId === round.id) ?? null;
+  const forRound = snapshot.analyses.filter((item) => item.roundId === round.id);
+  const analysis =
+    (lensId ? [...forRound].reverse().find((item) => item.lensId === lensId) : null) ??
+    forRound.at(-1) ??
+    null;
   const responses = snapshot.responses.filter(
     (response) => response.roundId === round.id && !response.hidden,
   );
@@ -16,8 +24,23 @@ export function discussionMarkdown(snapshot: HostSnapshot, roundId: string): str
     "",
   ];
   if (analysis) {
-    lines.push(analysis.overview, "");
-    lines.push("## Themes", "");
+    lines.push(`Lens: ${analysis.lensId}`, "", analysis.overview, "");
+    if (analysis.pairs.length > 0) {
+      lines.push("## Questions ↔ answers", "");
+      for (const pair of analysis.pairs) {
+        lines.push(`### ${pair.summary}`, "");
+        for (const id of pair.questionIds) {
+          const quote = responses.find((response) => response.id === id);
+          if (quote) lines.push(`- Q: ${quote.text}`);
+        }
+        for (const id of pair.answerIds) {
+          const quote = responses.find((response) => response.id === id);
+          if (quote) lines.push(`- A: ${quote.text}`);
+        }
+        lines.push("");
+      }
+    }
+    lines.push(analysis.layout === "buckets" ? "## Buckets" : "## Themes", "");
     for (const theme of analysis.themes) {
       const quotes = theme.responseIds
         .map((id) => responses.find((response) => response.id === id))

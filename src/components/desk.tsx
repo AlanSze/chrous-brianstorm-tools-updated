@@ -7,6 +7,8 @@ import { toast } from "sonner";
 import { api } from "@/components/api";
 import { Brand } from "@/components/brand";
 import { RoomFallback } from "@/components/room-fallback";
+import { ColumnBoard } from "@/components/column-board";
+import { PairBoard } from "@/components/pair-board";
 import { SortRaceHostBoard, SortRaceSetup } from "@/components/sort-race-desk";
 import { TensionBoard } from "@/components/tension-board";
 import { ThemeBoard } from "@/components/theme-board";
@@ -29,9 +31,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { useHydrated, useStoredValue } from "@/components/stored";
 import { DEMO_CODE, DEMO_HOST_KEY } from "@/lib/demo";
 import { discussionMarkdown } from "@/lib/markdown";
-import type { HostResponse, HostSnapshot } from "@/lib/types";
+import type { HostResponse, HostSnapshot, LensId } from "@/lib/types";
 
-type View = "cloud" | "themes" | "tensions";
+type View = "cloud" | "board" | "tensions";
 
 function ago(timestamp: number) {
   const seconds = Math.max(0, Math.round((Date.now() - timestamp) / 1000));
@@ -52,6 +54,8 @@ export function Desk({ code }: { code: string }) {
   const [pastedKey, setPastedKey] = useState("");
   const [pinned, setPinned] = useState<string | null>(null);
   const [view, setView] = useState<View>("cloud");
+  const [lensId, setLensId] = useState<LensId>("themes");
+  const [bucketDraft, setBucketDraft] = useState("Accurate\nPartial\nMisconception\nAside");
   const [present, setPresent] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
   const [raceOpen, setRaceOpen] = useState(false);
@@ -155,17 +159,22 @@ export function Desk({ code }: { code: string }) {
 
   const round = data.rounds.find((item) => item.id === selected) ?? data.rounds[data.rounds.length - 1];
   if (!round) return <RoomFallback label="This room has no question yet." />;
-  const analysis = data.analyses.find((item) => item.roundId === round.id) ?? null;
+  const lens = data.lenses.find((item) => item.id === lensId) ?? data.lenses[0]!;
+  const analysis =
+    data.analyses.find((item) => item.roundId === round.id && item.lensId === lens.id) ?? null;
   const responses = data.responses.filter((item) => item.roundId === round.id);
   const visibleCount = responses.filter((item) => !item.hidden).length;
   const latest = data.rounds[data.rounds.length - 1]!;
   const isLatest = round.id === latest.id;
   const isRace = round.kind === "sort_race";
+  const cloudConcepts = analysis?.concepts ?? round.concepts;
   const themeIds = analysis?.themes.map((theme) => theme.id) ?? [];
   const legend = [
     ...(analysis?.themes.map((theme) => ({ id: theme.id, label: theme.label })) ?? []),
     ...(round.freshCount > 0 ? [{ id: "fresh", label: "Since the grouping" }] : []),
   ];
+  const boardLabel =
+    lens.layout === "buckets" ? "Buckets" : lens.layout === "relations" ? "Pairs" : "Themes";
   const auth = { "x-host-key": hostKey };
 
   return (
@@ -214,6 +223,39 @@ export function Desk({ code }: { code: string }) {
         </div>
       ) : null}
 
+      {!isRace ? (
+        <div className="flex flex-wrap gap-2">
+          {data.lenses.map((item) => (
+            <Button
+              key={item.id}
+              variant={item.id === lens.id ? "default" : "outline"}
+              size="sm"
+              onClick={() => {
+                setLensId(item.id);
+                if (item.fixedBuckets?.length) setBucketDraft(item.fixedBuckets.join("\n"));
+                setView((current) => (current === "tensions" && item.layout !== "clusters" ? "board" : current));
+              }}
+            >
+              {item.label}
+            </Button>
+          ))}
+        </div>
+      ) : null}
+      {!isRace ? (
+        <p className="text-sm text-[#5c5348]">{lens.short}. Re-group to apply a different lens to the same responses.</p>
+      ) : null}
+      {!isRace && lens.needsCustomBuckets ? (
+        <div className="max-w-xl space-y-2 rounded-2xl border border-[#d9cdb8] bg-[#faf6ef] p-4">
+          <Label htmlFor="bucket-labels">Your buckets (2–5, one per line)</Label>
+          <Textarea
+            id="bucket-labels"
+            value={bucketDraft}
+            onChange={(event) => setBucketDraft(event.target.value)}
+            rows={4}
+          />
+        </div>
+      ) : null}
+
       <div className="flex flex-wrap items-center gap-2">
         {!isRace ? (
           <Button
@@ -222,8 +264,19 @@ export function Desk({ code }: { code: string }) {
             disabled={busy !== null || visibleCount < 2}
             onClick={() =>
               run("group", async () => {
-                await api(`/api/rooms/${code}/analyze`, { json: { roundId: round.id }, headers: auth });
-                setView("themes");
+                const buckets = bucketDraft
+                  .split(/\n|,/)
+                  .map((line) => line.trim())
+                  .filter(Boolean);
+                await api(`/api/rooms/${code}/analyze`, {
+                  json: {
+                    roundId: round.id,
+                    lensId: lens.id,
+                    buckets: lens.needsCustomBuckets || lens.fixedBuckets ? buckets : undefined,
+                  },
+                  headers: auth,
+                });
+                setView("board");
               })
             }
           >
@@ -278,7 +331,7 @@ export function Desk({ code }: { code: string }) {
           <Button
             variant="ghost"
             onClick={async () => {
-              await navigator.clipboard.writeText(discussionMarkdown(data, round.id));
+              await navigator.clipboard.writeText(discussionMarkdown(data, round.id, lens.id));
               toast.success("Summary copied.");
             }}
           >
@@ -319,19 +372,19 @@ export function Desk({ code }: { code: string }) {
             <Tabs
               value={view}
               onValueChange={(value) => {
-                if (value === "cloud" || value === "themes" || value === "tensions") setView(value);
+                if (value === "cloud" || value === "board" || value === "tensions") setView(value);
               }}
             >
               <TabsList>
                 <TabsTrigger value="cloud">Cloud</TabsTrigger>
-                <TabsTrigger value="themes">Themes</TabsTrigger>
-                <TabsTrigger value="tensions">Tensions</TabsTrigger>
+                <TabsTrigger value="board">{boardLabel}</TabsTrigger>
+                {lens.layout === "clusters" ? <TabsTrigger value="tensions">Tensions</TabsTrigger> : null}
               </TabsList>
             </Tabs>
             <div className={view === "cloud" ? "h-[28rem]" : ""}>
               {view === "cloud" ? (
                 <WordCloud
-                  concepts={round.concepts}
+                  concepts={cloudConcepts}
                   themeIds={themeIds}
                   tone="paper"
                   legend={legend}
@@ -347,7 +400,24 @@ export function Desk({ code }: { code: string }) {
                   themes={analysis?.themes ?? []}
                 />
               ) : null}
-              {view === "themes" ? (
+              {view === "board" && lens.layout === "buckets" ? (
+                <ColumnBoard
+                  overview={analysis?.overview ?? "Group the room to fill these columns."}
+                  themes={analysis?.themes ?? []}
+                  responses={responses}
+                  tone="paper"
+                />
+              ) : null}
+              {view === "board" && lens.layout === "relations" ? (
+                <PairBoard
+                  overview={analysis?.overview ?? "Group with this lens to match questions and answers."}
+                  pairs={analysis?.pairs ?? []}
+                  themes={analysis?.themes ?? []}
+                  responses={responses}
+                  tone="paper"
+                />
+              ) : null}
+              {view === "board" && lens.layout === "clusters" ? (
                 <ThemeBoard
                   overview={analysis?.overview ?? "The threads appear after you group the room."}
                   themes={analysis?.themes ?? []}
@@ -365,11 +435,11 @@ export function Desk({ code }: { code: string }) {
                 />
               ) : null}
             </div>
-            {view === "cloud" && round.concepts.length > 0 ? (
+            {view === "cloud" && cloudConcepts.length > 0 ? (
               <details>
                 <summary className="cursor-pointer text-sm text-[#5c5348]">Read the cloud as a list</summary>
                 <ol className="mt-2 space-y-1 text-sm">
-                  {[...round.concepts]
+                  {[...cloudConcepts]
                     .sort((a, b) => b.weight - a.weight || a.text.localeCompare(b.text))
                     .map((concept) => (
                       <li key={`${concept.text}-${concept.themeId}`}>
@@ -476,10 +546,12 @@ export function Desk({ code }: { code: string }) {
           view={view}
           setView={setView}
           onClose={() => setPresent(false)}
-          concepts={round.concepts}
+          concepts={cloudConcepts}
           themeIds={themeIds}
           legend={legend}
           analysis={analysis}
+          boardLabel={boardLabel}
+          layout={lens.layout}
           responses={responses.filter((item) => !item.hidden)}
           sortRace={round.sortRace}
         />
@@ -658,6 +730,8 @@ function Presenter({
   themeIds,
   legend,
   analysis,
+  boardLabel,
+  layout,
   responses,
   sortRace,
 }: {
@@ -671,6 +745,8 @@ function Presenter({
   themeIds: string[];
   legend: { id: string; label: string }[];
   analysis: HostSnapshot["analyses"][number] | null;
+  boardLabel: string;
+  layout: HostSnapshot["lenses"][number]["layout"];
   responses: HostResponse[];
   sortRace: HostSnapshot["rounds"][number]["sortRace"];
 }) {
@@ -692,16 +768,24 @@ function Presenter({
       }
       if (event.key === "t" || event.key === "T") {
         setPicked(null);
-        setView("themes");
+        setView("board");
       }
-      if (event.key === "s" || event.key === "S") {
+      if ((event.key === "s" || event.key === "S") && layout === "clusters") {
         setPicked(null);
         setView("tensions");
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose, picked, racing, setView]);
+  }, [layout, onClose, picked, racing, setView]);
+
+  const tabs = (
+    [
+      ["cloud", "Cloud"],
+      ["board", boardLabel],
+      ...(layout === "clusters" ? [["tensions", "Tensions"] as const] : []),
+    ] as const
+  );
 
   return (
     <div className="fixed inset-0 z-40 flex flex-col bg-[#16130f] px-6 py-5 text-[#f3ecdf] sm:px-10">
@@ -714,13 +798,7 @@ function Presenter({
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {!racing
-            ? (
-                [
-                  ["cloud", "Cloud"],
-                  ["themes", "Themes"],
-                  ["tensions", "Tensions"],
-                ] as const
-              ).map(([id, label]) => (
+            ? tabs.map(([id, label]) => (
                 <Button
                   key={id}
                   variant={view === id ? "secondary" : "outline"}
@@ -742,7 +820,7 @@ function Presenter({
       <p className="mt-2 hidden text-xs text-[#8a7d6d] sm:block">
         {racing
           ? "Common errors only · names stay on the desk · Esc exits"
-          : `Click a bubble · C cloud · T themes · S tensions · Esc ${picked ? "closes the lines" : "exits"}`}
+          : `Click a bubble · C cloud · T ${boardLabel.toLowerCase()}${layout === "clusters" ? " · S tensions" : ""} · Esc ${picked ? "closes the lines" : "exits"} · names stay on the desk`}
       </p>
       <div className={`mt-4 min-h-0 flex-1 ${view === "cloud" && !racing ? "overflow-hidden" : "overflow-auto"}`}>
         {racing && sortRace ? (
@@ -787,7 +865,24 @@ function Presenter({
             onPick={setPicked}
           />
         ) : null}
-        {!racing && view === "themes" ? (
+        {!racing && view === "board" && layout === "buckets" ? (
+          <ColumnBoard
+            overview={analysis?.overview ?? "Group the room from the desk to fill these columns."}
+            themes={analysis?.themes ?? []}
+            responses={responses}
+            tone="ink"
+          />
+        ) : null}
+        {!racing && view === "board" && layout === "relations" ? (
+          <PairBoard
+            overview={analysis?.overview ?? "Group the room from the desk to match questions and answers."}
+            pairs={analysis?.pairs ?? []}
+            themes={analysis?.themes ?? []}
+            responses={responses}
+            tone="ink"
+          />
+        ) : null}
+        {!racing && view === "board" && layout === "clusters" ? (
           <ThemeBoard
             overview={analysis?.overview ?? "Group the room from the desk to bring the threads up here."}
             themes={analysis?.themes ?? []}

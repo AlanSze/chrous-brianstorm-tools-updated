@@ -1,6 +1,9 @@
+import type { AnalysisPair, LensId, LensLayout } from "@/lib/lenses/types";
+
 export type RoundStatus = "open" | "locked";
 export type RoundKind = "discussion" | "sort_race";
 export type AnalysisSource = "llm" | "local";
+export type { AnalysisPair, LensId, LensLayout };
 
 export type SortLabelView = { id: string; name: string };
 export type SortItemView = { id: string; text: string; correctLabelId?: string | null };
@@ -76,18 +79,33 @@ export type Analysis = {
   source: AnalysisSource;
   model: string | null;
   warning: string | null;
+  lensId: LensId;
+  layout: LensLayout;
+  bucketLabels: string[] | null;
   overview: string;
   themes: Theme[];
   tensions: Tension[];
   followUps: string[];
   concepts: Concept[];
+  pairs: AnalysisPair[];
   responseCount: number;
 };
 
 export type GroupDraft = Omit<
   Analysis,
-  "id" | "roundId" | "createdAt" | "source" | "model" | "warning"
->;
+  | "id"
+  | "roundId"
+  | "createdAt"
+  | "source"
+  | "model"
+  | "warning"
+  | "lensId"
+  | "layout"
+  | "bucketLabels"
+  | "pairs"
+> & {
+  pairs?: AnalysisPair[];
+};
 
 export type RoundView = {
   id: string;
@@ -124,6 +142,14 @@ export type HostSnapshot = {
   activeRoundId: string;
   responses: HostResponse[];
   analyses: Analysis[];
+  lenses: {
+    id: LensId;
+    label: string;
+    short: string;
+    layout: LensLayout;
+    needsCustomBuckets: boolean;
+    fixedBuckets: string[] | null;
+  }[];
   llm: { configured: boolean; model: string | null };
   replay: { running: boolean; cursor: number; total: number } | null;
 };

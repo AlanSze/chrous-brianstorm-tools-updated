@@ -60,13 +60,15 @@ Separate from AI lenses, but it belongs in the same product:
 
 Create from the home page (**Sort race**) or from the desk (**Start a sort race**). API: `POST /api/rooms/:code/sort-race` with `open` / `start` / `submit`.
 
-## MVP lenses (integrate next)
+## MVP lenses (shipped)
 
-1. **Themes** — already default
-2. **Custom buckets** — teacher types 2–5 labels; covers most subject needs without hardcoding
+1. **Themes** — default clusters
+2. **Custom buckets** — teacher types 2–5 labels; `ColumnBoard`
 3. **Misconception radar** — Accurate / Partial / Misconception / Aside
-4. **Questions vs answers** — relational layout; unanswered questions on top
-5. **Consensus vs outliers** — Themes prompt variant; minority views already protected
+4. **Questions ↔ answers** — `PairBoard`; unanswered questions on top
+5. **Consensus vs outliers** — clusters with outlier threads kept visible
+
+Desk: lens chips next to **Group the room**. Analyses are cached per `(roundId, lensId)`.
 
 Secondary pack after that: Mark scheme decoder, PEEL, confidence spectrum, impact×effort, bilingual bridge (LLM-only).
 
@@ -88,16 +90,16 @@ Preserve invariants from the README:
 - Model failure falls back or warns; never invent ids
 - One Node process + `data/chorus.json` unless storage is redesigned later
 
-## What not to integrate in the first cut
+## Later packs (opt-in, with clear disclosure)
 
-These fight Chorus’s current product promises:
+Not blocked forever — they need explicit consent copy, not a silent default:
 
-- Private peer mini-threads / complementary-perspective DMs
-- Automatic team formation from names
-- Boss Battle / AI counter-argument games as core flows
-- Silent rubric grading that scores students by default
+- Private peer mini-threads / complementary-perspective DMs — tell both students when a name or match will be shared
+- Automatic team formation from names — only when the room asked for names and students opted in
+- Boss Battle / AI counter-argument games — fine as a named mode, not the default desk
+- Assessment scoring — optional when the teacher chooses a checking lens (buckets, Sort Race, mark scheme); not silent background grading
 
-They can live later as opt-in packs. Custom buckets already lets a teacher approximate many of them without new privacy surface.
+Custom buckets already covers many classroom cases without new privacy surface.
 
 ## Suggested desk chrome
 
@@ -115,11 +117,11 @@ Voices (names on desk only)
 
 ## Roadmap
 
-1. **Lens engine** — registry, cache by lens, Custom buckets, Misconceptions, ColumnBoard
-2. **Secondary pack** — Q↔A, Consensus/Outliers, Confidence spectrum, PEEL / mark-scheme templates
+1. **Lens engine** — shipped: registry, cache by lens, Custom buckets, Misconceptions, Q↔A, Consensus, ColumnBoard, PairBoard
+2. **Secondary pack** — Confidence spectrum, PEEL / mark-scheme templates
 3. **Depth** — Impact×Effort matrix, Parking Lot auto-bucket, smart lens suggestion from the prompt, export
-4. **Later** — private matching, teams, gamified Boss Battle, opt-in assessment scoring
+4. **Later** — private matching, teams, gamified Boss Battle, opt-in assessment scoring (with identity/scoring disclosure)
 
 ## Bottom line for the colleague
 
-The brainstorm is a **catalog of lenses**, not a backlog of screens. Keep Chorus’s room. Add layouts and a switcher. Ship Custom + Misconceptions next; most of the 80 ideas then become prompt templates in the library.
+The brainstorm is a **catalog of lenses**, not a backlog of screens. Keep Chorus’s room. Layouts + switcher are in; most of the 80 ideas become prompt templates on top.

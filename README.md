@@ -60,10 +60,10 @@ Responses are stored in `data/chorus.json` on the server running Chorus. That fi
 These are the choices the first version is built on. They are easy to change if the room you teach works differently.
 
 1. **No accounts.** A room code plus a host key kept in the teacher’s browser. Students are not logged in. This is for one sitting, not a term-long gradebook.
-2. **Names are optional and never projected.** The teacher’s desk can tell voices apart (“Maya Chen”, “Unnamed · 3”). Present mode cannot. Calling on someone means looking at the laptop, not the board.
+2. **Names are optional; the projector never shows them.** Students are told when joining that a shared name is visible only on the teacher’s desk. Present mode never shows names. Features that need identity later (peer matching, teams) should say so before anyone opts in.
 3. **Sentences, not only one word.** A classic word cloud accepts a sticker-word. Chorus accepts up to 500 characters so there is something qualitative to group. Short phrases still show up large in the cloud.
 4. **The student cloud is off until the teacher turns it on.** Early answers anchor a room. The teacher always sees the cloud.
-5. **The model does four jobs.** Themes with the actual quotes, a cloud of merged ideas, at most two tensions, and follow-up questions. It does not score students.
+5. **Lenses re-read the same room.** Themes, custom buckets, misconception radar, questions↔answers, and consensus vs outliers. Grouping is for discussion, not a default gradebook — but a teacher can use buckets or Sort Race when checking understanding is the point.
 6. **Minority views stay visible.** A lone objection is not folded into the popular theme. The local grouper will leave a response in its own thread when it does not share wording with the rest.
 7. **English interface.** Responses can be in another language when a model is configured. The offline grouper uses an English stopword list, so it is weak on other languages.
 8. **Polling, not a socket.** The desk and the student page refresh about once a second. That is enough for a seminar and needs no extra service.

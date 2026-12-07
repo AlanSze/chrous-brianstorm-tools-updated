@@ -27,6 +27,7 @@ import {
   submitSortRace,
 } from "@/lib/store";
 import { detailForConcept } from "@/lib/concept-detail";
+import { groupLocallyWithLens, lensById } from "@/lib/lenses";
 import { buildSortResults, parseAnswerKey, parseItemLines, parseLabelLines } from "@/lib/sort-race";
 import { layoutCloud } from "@/lib/wordcloud";
 
@@ -335,6 +336,78 @@ describe("room flow", () => {
     expect(analysis.source).toBe("local");
     expect(analysis.warning).toMatch(/wording on this machine/);
     expect(analysis.themes.flatMap((theme) => theme.responseIds)).toHaveLength(2);
+  });
+});
+
+describe("lens library", () => {
+  it("caches one analysis per lens and sorts into custom buckets", async () => {
+    const room = createRoom({
+      title: "Buckets",
+      prompt: "Sort these claims about sources.",
+      showCloudToStudents: false,
+      askForNames: false,
+      maxPerPerson: 3,
+    });
+    const a = joinRoom(room.code, null);
+    const b = joinRoom(room.code, null);
+    const c = joinRoom(room.code, null);
+    submitResponse(room.code, a.token, "Always check a claim against a trusted source.");
+    submitResponse(room.code, b.token, "Models can invent sources that look real.");
+    submitResponse(room.code, c.token, "Maybe the projector is too fuzzy to read.");
+
+    const themes = await analyzeRound(room.code, room.hostKey, null, { lensId: "themes" });
+    expect(themes.lensId).toBe("themes");
+    expect(themes.layout).toBe("clusters");
+
+    const buckets = await analyzeRound(room.code, room.hostKey, null, {
+      lensId: "custom_buckets",
+      buckets: ["Accurate", "Misconception", "Aside"],
+    });
+    expect(buckets.lensId).toBe("custom_buckets");
+    expect(buckets.layout).toBe("buckets");
+    expect(buckets.themes.map((theme) => theme.label)).toEqual(
+      expect.arrayContaining(["Accurate", "Misconception", "Aside"]),
+    );
+    const allIds = buckets.themes.flatMap((theme) => theme.responseIds);
+    expect(new Set(allIds).size).toBe(3);
+
+    const radar = await analyzeRound(room.code, room.hostKey, null, { lensId: "misconceptions" });
+    expect(radar.themes.map((theme) => theme.label)).toEqual([
+      "Accurate",
+      "Partial",
+      "Misconception",
+      "Aside",
+    ]);
+
+    const host = hostView(room.code, room.hostKey);
+    expect(host.lenses.map((lens) => lens.id)).toContain("questions_answers");
+    expect(host.analyses.filter((item) => item.roundId === host.activeRoundId)).toHaveLength(3);
+  });
+
+  it("pairs questions with answers and flags consensus outliers locally", () => {
+    const items = [
+      { id: "q1", text: "Why do drafts need a human reader?" },
+      { id: "a1", text: "Because a human catches tone the model flattens." },
+      { id: "q2", text: "What should we change about paid tools?" },
+      { id: "a2", text: "Share one licensed seat for the class." },
+      { id: "o1", text: "I disagree with everyone: ban the tools outright." },
+    ];
+    const pairs = groupLocallyWithLens(lensById("questions_answers"), "AI in class", items, null);
+    expect(pairs.pairs?.length ?? 0).toBeGreaterThan(0);
+    expect(pairs.themes.some((theme) => /unanswered/i.test(theme.label) || theme.responseIds.length > 0)).toBe(
+      true,
+    );
+    const ids = pairs.themes.flatMap((theme) => theme.responseIds);
+    expect(new Set(ids).size).toBe(items.length);
+
+    const consensus = groupLocallyWithLens(
+      lensById("consensus_outliers"),
+      SAMPLE_PROMPT,
+      SAMPLE_LINES.map((line, index) => ({ id: `s${index}`, text: line.text })),
+      null,
+    );
+    expect(consensus.themes.some((theme) => /outlier/i.test(theme.label))).toBe(true);
+    expect(consensus.themes.flatMap((theme) => theme.responseIds)).toHaveLength(SAMPLE_LINES.length);
   });
 });
 

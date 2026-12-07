@@ -9,7 +9,11 @@ export async function POST(request: Request, ctx: Ctx) {
     const { code } = await ctx.params;
     const body = await readJson(request);
     const roundId = typeof body.roundId === "string" ? body.roundId : null;
-    return json(await analyzeRound(code, hostKeyOf(request), roundId));
+    const lensId = typeof body.lensId === "string" ? body.lensId : null;
+    const buckets = Array.isArray(body.buckets)
+      ? body.buckets.filter((item: unknown): item is string => typeof item === "string")
+      : null;
+    return json(await analyzeRound(code, hostKeyOf(request), roundId, { lensId, buckets }));
   } catch (error) {
     return fail(error);
   }

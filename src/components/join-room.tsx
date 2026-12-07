@@ -128,7 +128,9 @@ export function JoinRoom({ code }: { code: string }) {
       {!data.joined ? (
         <form className="space-y-4 rounded-3xl border border-[#d9cdb8] bg-[#faf6ef] p-5" onSubmit={join}>
           <p className="text-sm leading-relaxed text-[#5c5348]">
-            The projector never shows names. {data.room.askForNames ? "A name is optional, and only the teacher sees it." : "This room is unnamed."}
+            {data.room.askForNames
+              ? "A name is optional. If you share one, the teacher can see it on their desk. The projector never shows names."
+              : "This room is unnamed. The projector never shows names."}
           </p>
           {data.room.askForNames ? (
             <div className="space-y-2">
