@@ -292,14 +292,15 @@ describe("room flow", () => {
     expect(() => studentView(room.code, null)).toThrow(/No room/);
   });
 
-  it("plays and restores the sample discussion", () => {
+  it("plays and restores a private sample copy without exposing the shared DEMO key", () => {
     const sample = openSample();
-    expect(sample.code).toBe(DEMO_CODE);
+    expect(sample.code).not.toBe(DEMO_CODE);
     expect(sample.hostKey.length).toBeGreaterThanOrEqual(24);
     const before = hostView(sample.code, sample.hostKey);
     expect(before.responses.length).toBe(SAMPLE_LINES.length);
     expect(before.analyses[0]?.source).toBe("local");
     expect(before.room.title).toBe("How we use AI here");
+    expect(before.room.isDemo).toBe(true);
 
     startReplay(sample.code, sample.hostKey, { timer: false });
     expect(hostView(sample.code, sample.hostKey).responses).toHaveLength(0);
@@ -308,12 +309,14 @@ describe("room flow", () => {
     const mid = hostView(sample.code, sample.hostKey);
     expect(mid.responses).toHaveLength(1);
     expect(mid.responses[0]?.text).toBe(SAMPLE_LINES[0]?.text);
-    expect(JSON.stringify(studentView(DEMO_CODE, null))).not.toContain(SAMPLE_LINES[0]!.text);
+    expect(JSON.stringify(studentView(sample.code, null))).not.toContain(SAMPLE_LINES[0]!.text);
 
     restoreDemo(sample.code, sample.hostKey);
     expect(hostView(sample.code, sample.hostKey).responses).toHaveLength(SAMPLE_LINES.length);
     expect(hostView(sample.code, sample.hostKey).replay).toBeNull();
-    expect(() => deleteRoom(sample.code, sample.hostKey)).toThrow(/sample room/);
+    // Private sample copies can be deleted; only the shared DEMO code is permanent.
+    deleteRoom(sample.code, sample.hostKey);
+    expect(() => studentView(sample.code, null)).toThrow(/No room/);
   });
 
   it("falls back when the model cannot be reached", async () => {

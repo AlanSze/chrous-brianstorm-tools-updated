@@ -48,7 +48,7 @@ Node 22 is what this copy was built with. `npm test` and `npm run lint` should b
 | Response length, replies per person, room codes | `src/lib/store.ts` |
 | Palette of bubble colors | `src/lib/colors.ts` |
 
-The sample room code is `DEMO`. Its host key is generated on the server and returned only when you click **Open the sample** (`POST /api/demo`); it is stored in the teacher’s browser like any other room. It is not hardcoded in the client bundle.
+**Open the sample** (`POST /api/demo`) creates a *private copy* of the seminar with a fresh room code and host key — same as hosting any other room. The shared `DEMO` room can still exist for students to join, but its host key is never returned by an API.
 
 Copy `.env.example` to `.env.local` when you want grouping by meaning. Leave the key empty to keep the offline grouper, which is what the tests use. Restart the dev server after changing it.
 

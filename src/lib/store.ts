@@ -155,7 +155,7 @@ function readDb(): DB {
   const file = dataFile();
   if (!fs.existsSync(file)) {
     const db = emptyDb();
-    if (process.env.CHORUS_SKIP_SEED !== "1") insertDemo(db, "full");
+    if (process.env.CHORUS_SKIP_SEED !== "1") insertSampleRoom(db, "full", { code: DEMO_CODE });
     writeDb(db);
     return db;
   }
@@ -258,8 +258,8 @@ function stopReplay() {
   state.replay = null;
 }
 
-function addScripted(db: DB, line: SampleLine, createdAt: number) {
-  const room = db.rooms.find((item) => item.code === DEMO_CODE);
+function addScripted(db: DB, line: SampleLine, createdAt: number, code: string) {
+  const room = db.rooms.find((item) => item.code === code);
   if (!room) return;
   const round = latestRound(db, room);
   let participant = db.participants.find(
@@ -290,12 +290,19 @@ function addScripted(db: DB, line: SampleLine, createdAt: number) {
   });
 }
 
-function insertDemo(db: DB, mode: "full" | "shell", hostKey?: string) {
+function insertSampleRoom(
+  db: DB,
+  mode: "full" | "shell",
+  options: { code: string; hostKey?: string },
+) {
   const now = Date.now();
   const room: Room = {
     id: rid("room"),
-    code: DEMO_CODE,
-    hostKey: hostKey && hostKey.length >= 16 ? hostKey : randomBytes(18).toString("hex"),
+    code: options.code,
+    hostKey:
+      options.hostKey && options.hostKey.length >= 24
+        ? options.hostKey
+        : randomBytes(18).toString("hex"),
     title: SAMPLE_TITLE,
     createdAt: now,
     isDemo: true,
@@ -315,8 +322,10 @@ function insertDemo(db: DB, mode: "full" | "shell", hostKey?: string) {
     createdAt: started,
     sortRace: null,
   });
-  if (mode === "shell") return;
-  SAMPLE_LINES.forEach((line, index) => addScripted(db, line, started + (index + 1) * 20_000));
+  if (mode === "shell") return room;
+  SAMPLE_LINES.forEach((line, index) =>
+    addScripted(db, line, started + (index + 1) * 20_000, room.code),
+  );
   const round = latestRound(db, room);
   const items = db.responses
     .filter((response) => response.roundId === round.id && !response.hidden)
@@ -336,10 +345,11 @@ function insertDemo(db: DB, mode: "full" | "shell", hostKey?: string) {
     layout: lens.layout,
     bucketLabels: null,
   });
+  return room;
 }
 
-function removeDemo(db: DB): string | null {
-  const room = db.rooms.find((item) => item.code === DEMO_CODE);
+function clearSampleRoom(db: DB, code: string): { hostKey: string } | null {
+  const room = db.rooms.find((item) => item.code === code && item.isDemo);
   if (!room) return null;
   const preservedHostKey = room.hostKey;
   const roundIds = new Set(
@@ -351,7 +361,7 @@ function removeDemo(db: DB): string | null {
   db.rounds = db.rounds.filter((round) => round.roomId !== room.id);
   db.participants = db.participants.filter((participant) => participant.roomId !== room.id);
   db.rooms = db.rooms.filter((item) => item.id !== room.id);
-  return preservedHostKey;
+  return { hostKey: preservedHostKey };
 }
 
 function buildSortConfig(input: OpenSortRaceInput): SortRaceConfig {
@@ -735,8 +745,8 @@ export function submitSortRace(
 export function deleteRoom(code: string, hostKey: string) {
   updateDb((db) => {
     const room = mustHost(db, code, hostKey);
-    if (room.isDemo) {
-      throw new ChorusError("The sample room stays. Replay it instead.", 400);
+    if (room.code === DEMO_CODE) {
+      throw new ChorusError("The shared sample room stays. Replay it instead.", 400);
     }
     const roundIds = new Set(
       db.rounds.filter((round) => round.roomId === room.id).map((round) => round.id),
@@ -934,23 +944,28 @@ function tickReplay() {
   }
   const line = SAMPLE_LINES[state.replay.cursor]!;
   state.replay.cursor += 1;
-  updateDb((db) => addScripted(db, line, Date.now()));
+  const code = state.replay.code;
+  updateDb((db) => addScripted(db, line, Date.now(), code));
   if (state.replay && state.replay.cursor >= SAMPLE_LINES.length) stopReplay();
 }
 
 export function startReplay(code: string, hostKey: string, options?: { timer?: boolean }) {
   const db = readDb();
   const room = mustHost(db, code, hostKey);
-  if (!room.isDemo) throw new ChorusError("Replay is only available on the sample room.", 400);
+  if (!room.isDemo) throw new ChorusError("Replay is only available on a sample room.", 400);
+  const roomCode = room.code;
   stopReplay();
   updateDb((next) => {
-    const preserved = removeDemo(next);
-    insertDemo(next, "shell", preserved ?? hostKey);
+    const preserved = clearSampleRoom(next, roomCode);
+    insertSampleRoom(next, "shell", {
+      code: roomCode,
+      hostKey: preserved?.hostKey ?? hostKey,
+    });
   });
   const replay: ReplayState = {
     cursor: 0,
     total: SAMPLE_LINES.length,
-    code: DEMO_CODE,
+    code: roomCode,
     timer: null,
   };
   runtime().replay = replay;
@@ -971,40 +986,36 @@ export function restoreDemo(code: string, hostKey: string) {
   const db = readDb();
   const room = mustHost(db, code, hostKey);
   if (!room.isDemo) {
-    throw new ChorusError("Replay is only available on the sample room.", 400);
+    throw new ChorusError("Replay is only available on a sample room.", 400);
   }
+  const roomCode = room.code;
   stopReplay();
   updateDb((next) => {
-    const preserved = removeDemo(next);
-    insertDemo(next, "full", preserved ?? hostKey);
+    const preserved = clearSampleRoom(next, roomCode);
+    insertSampleRoom(next, "full", {
+      code: roomCode,
+      hostKey: preserved?.hostKey ?? hostKey,
+    });
   });
-}
-
-function rotateWeakDemoHostKey(room: Room) {
-  // Older builds used a short fixed key that shipped in the browser. Replace weak keys in place.
-  if (room.isDemo && room.hostKey.length < 24) {
-    room.hostKey = randomBytes(18).toString("hex");
-  }
 }
 
 export function ensureDemo() {
   updateDb((db) => {
-    const existing = db.rooms.find((room) => room.code === DEMO_CODE);
-    if (!existing) insertDemo(db, "full");
-    else rotateWeakDemoHostKey(existing);
+    // Shared DEMO exists for students to join; its host key is never returned by an API.
+    if (!db.rooms.some((room) => room.code === DEMO_CODE)) {
+      insertSampleRoom(db, "full", { code: DEMO_CODE });
+    }
   });
 }
 
-/** Open the sample desk: ensure the DEMO room exists and return its host key (not embedded in the client). */
+/**
+ * Open a private copy of the sample seminar for the teacher desk.
+ * Does not return the shared DEMO room host key — each open gets a fresh room + key,
+ * the same pattern as creating any other room.
+ */
 export function openSample() {
   return updateDb((db) => {
-    let room = db.rooms.find((item) => item.code === DEMO_CODE);
-    if (!room) {
-      insertDemo(db, "full");
-      room = db.rooms.find((item) => item.code === DEMO_CODE);
-    }
-    if (!room) throw new ChorusError("Could not open the sample room.", 500);
-    rotateWeakDemoHostKey(room);
+    const room = insertSampleRoom(db, "full", { code: makeCode(db) });
     return { code: room.code, hostKey: room.hostKey, title: room.title };
   });
 }
