@@ -60,6 +60,10 @@ LLM_MODEL=gpt-4o-mini
 
 `OPENAI_API_KEY` is read if `LLM_API_KEY` is empty. If the model fails, the desk falls back to shared-wording grouping and says so. Unknown response ids are dropped. Any response the model skips stays in a theme called “Left aside.”
 
+## Next product step
+
+The long list of grouping modes (misconceptions, CER, PEEL, custom rubrics, Q↔A, and the rest) should land as a **lens library** on top of this room, not as eighty separate apps. See [LENS-INTEGRATION.md](LENS-INTEGRATION.md).
+
 ## Publish it
 
 Chorus is a Next.js app with its own API. It is not a static site. Rooms, responses, and groupings are one JSON file on the server:
