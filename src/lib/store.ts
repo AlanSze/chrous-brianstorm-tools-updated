@@ -1,6 +1,4 @@
 import { randomBytes, timingSafeEqual } from "crypto";
-import fs from "fs";
-import path from "path";
 import { DEMO_CODE } from "@/lib/demo";
 import { ChorusError } from "@/lib/errors";
 import { liveConcepts } from "@/lib/group";
@@ -12,6 +10,7 @@ import {
   publicLenses,
 } from "@/lib/lenses";
 import { groupWithModel, llmConfig } from "@/lib/llm";
+import { clearPayloadForTests, loadPayload, savePayload } from "@/lib/persistence";
 import { SAMPLE_LINES, SAMPLE_PROMPT, SAMPLE_TITLE, type SampleLine } from "@/lib/sample";
 import {
   buildSortResults,
@@ -100,10 +99,6 @@ function runtime() {
   return globalStore.__chorusRuntime;
 }
 
-function dataFile() {
-  return process.env.CHORUS_DATA || path.join(process.cwd(), "data", "chorus.json");
-}
-
 function emptyDb(): DB {
   return { rooms: [], rounds: [], participants: [], responses: [], analyses: [], sortRuns: [] };
 }
@@ -143,33 +138,25 @@ function analysisForRound(db: DB, roundId: string, preferred?: LensId | null) {
   return rows.at(-1) ?? null;
 }
 
-function writeDb(db: DB) {
-  const file = dataFile();
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(db, null, 2));
-  fs.renameSync(tmp, file);
+async function writeDb(db: DB) {
+  await savePayload(db);
 }
 
-function readDb(): DB {
-  const file = dataFile();
-  if (!fs.existsSync(file)) {
+async function readDb(): Promise<DB> {
+  const raw = await loadPayload();
+  if (!raw) {
     const db = emptyDb();
     if (process.env.CHORUS_SKIP_SEED !== "1") insertSampleRoom(db, "full", { code: DEMO_CODE });
-    writeDb(db);
+    await writeDb(db);
     return db;
   }
-  try {
-    return normalizeDb(JSON.parse(fs.readFileSync(file, "utf8")) as DB);
-  } catch {
-    throw new ChorusError("The discussion file on this server could not be read.", 500);
-  }
+  return normalizeDb(raw as DB);
 }
 
-function updateDb<T>(fn: (db: DB) => T): T {
-  const db = readDb();
-  const result = fn(db);
-  writeDb(db);
+async function updateDb<T>(fn: (db: DB) => T | Promise<T>): Promise<T> {
+  const db = await readDb();
+  const result = await fn(db);
+  await writeDb(db);
   return result;
 }
 
@@ -489,15 +476,12 @@ function makeCode(db: DB) {
   throw new ChorusError("Could not open a room code. Try again.", 500);
 }
 
-export function resetStoreForTests() {
+export async function resetStoreForTests() {
   stopReplay();
-  const file = dataFile();
-  if (fs.existsSync(file)) fs.unlinkSync(file);
-  const tmp = `${file}.tmp`;
-  if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+  await clearPayloadForTests();
 }
 
-export function createRoom(input: CreateRoomInput) {
+export async function createRoom(input: CreateRoomInput) {
   const title = cleanLine(input.title, "The title", 80);
   const prompt = cleanLine(input.prompt, "The prompt", 280);
   const kind: RoundKind = input.kind === "sort_race" ? "sort_race" : "discussion";
@@ -512,7 +496,7 @@ export function createRoom(input: CreateRoomInput) {
           items: input.sortRace?.items ?? [],
         })
       : null;
-  return updateDb((db) => {
+  return await updateDb((db) => {
     const room: Room = {
       id: rid("room"),
       code: makeCode(db),
@@ -539,8 +523,8 @@ export function createRoom(input: CreateRoomInput) {
   });
 }
 
-export function joinRoom(code: string, displayName: string | null) {
-  return updateDb((db) => {
+export async function joinRoom(code: string, displayName: string | null) {
+  return await updateDb((db) => {
     const room = mustRoom(db, code);
     const name = room.askForNames ? cleanName(displayName) : null;
     const participant: Participant = {
@@ -560,9 +544,9 @@ export function joinRoom(code: string, displayName: string | null) {
   });
 }
 
-export function submitResponse(code: string, token: string, text: string) {
+export async function submitResponse(code: string, token: string, text: string) {
   const clean = cleanResponse(text);
-  return updateDb((db) => {
+  return await updateDb((db) => {
     const room = mustRoom(db, code);
     const participant = mustParticipant(db, room, token);
     const round = latestRound(db, room);
@@ -594,8 +578,8 @@ export function submitResponse(code: string, token: string, text: string) {
   });
 }
 
-export function setResponseHidden(code: string, hostKey: string, responseId: string, hidden: boolean) {
-  updateDb((db) => {
+export async function setResponseHidden(code: string, hostKey: string, responseId: string, hidden: boolean) {
+  await updateDb((db) => {
     const room = mustHost(db, code, hostKey);
     const roundIds = new Set(
       db.rounds.filter((round) => round.roomId === room.id).map((round) => round.id),
@@ -608,23 +592,23 @@ export function setResponseHidden(code: string, hostKey: string, responseId: str
   });
 }
 
-export function setCloudVisibility(code: string, hostKey: string, showCloudToStudents: boolean) {
-  updateDb((db) => {
+export async function setCloudVisibility(code: string, hostKey: string, showCloudToStudents: boolean) {
+  await updateDb((db) => {
     const room = mustHost(db, code, hostKey);
     room.showCloudToStudents = showCloudToStudents;
   });
 }
 
-export function setLatestLocked(code: string, hostKey: string, locked: boolean) {
-  updateDb((db) => {
+export async function setLatestLocked(code: string, hostKey: string, locked: boolean) {
+  await updateDb((db) => {
     const room = mustHost(db, code, hostKey);
     latestRound(db, room).status = locked ? "locked" : "open";
   });
 }
 
-export function openRound(code: string, hostKey: string, prompt: string) {
+export async function openRound(code: string, hostKey: string, prompt: string) {
   const clean = cleanLine(prompt, "The prompt", 280);
-  return updateDb((db) => {
+  return await updateDb((db) => {
     const room = mustHost(db, code, hostKey);
     for (const round of db.rounds) {
       if (round.roomId === room.id && round.status === "open") round.status = "locked";
@@ -648,10 +632,10 @@ export function openRound(code: string, hostKey: string, prompt: string) {
   });
 }
 
-export function openSortRace(code: string, hostKey: string, input: OpenSortRaceInput) {
+export async function openSortRace(code: string, hostKey: string, input: OpenSortRaceInput) {
   const prompt = cleanLine(input.prompt, "The prompt", 280);
   const sortRace = buildSortConfig({ ...input, prompt });
-  return updateDb((db) => {
+  return await updateDb((db) => {
     const room = mustHost(db, code, hostKey);
     for (const round of db.rounds) {
       if (round.roomId === room.id && round.status === "open") round.status = "locked";
@@ -675,8 +659,8 @@ export function openSortRace(code: string, hostKey: string, input: OpenSortRaceI
   });
 }
 
-export function startSortRace(code: string, hostKey: string) {
-  return updateDb((db) => {
+export async function startSortRace(code: string, hostKey: string) {
+  return await updateDb((db) => {
     const room = mustHost(db, code, hostKey);
     const round = latestRound(db, room);
     if (round.kind !== "sort_race" || !round.sortRace) {
@@ -688,12 +672,12 @@ export function startSortRace(code: string, hostKey: string) {
   });
 }
 
-export function submitSortRace(
+export async function submitSortRace(
   code: string,
   token: string,
   payload: { startedAt: number; assignments: { itemId: string; labelId: string }[] },
 ) {
-  return updateDb((db) => {
+  return await updateDb((db) => {
     const room = mustRoom(db, code);
     const participant = mustParticipant(db, room, token);
     const round = latestRound(db, room);
@@ -742,8 +726,8 @@ export function submitSortRace(
   });
 }
 
-export function deleteRoom(code: string, hostKey: string) {
-  updateDb((db) => {
+export async function deleteRoom(code: string, hostKey: string) {
+  await updateDb((db) => {
     const room = mustHost(db, code, hostKey);
     if (room.code === DEMO_CODE) {
       throw new ChorusError("The shared sample room stays. Replay it instead.", 400);
@@ -760,8 +744,8 @@ export function deleteRoom(code: string, hostKey: string) {
   });
 }
 
-export function studentView(code: string, token: string | null): StudentSnapshot {
-  const db = readDb();
+export async function studentView(code: string, token: string | null): Promise<StudentSnapshot> {
+  const db = await readDb();
   const room = mustRoom(db, code);
   const round = latestRound(db, room);
   const participant = token ? mustParticipant(db, room, token) : null;
@@ -826,8 +810,8 @@ export function studentView(code: string, token: string | null): StudentSnapshot
   };
 }
 
-export function hostView(code: string, hostKey: string): HostSnapshot {
-  const db = readDb();
+export async function hostView(code: string, hostKey: string): Promise<HostSnapshot> {
+  const db = await readDb();
   const room = mustHost(db, code, hostKey);
   const rounds = roundViews(db, room);
   const active = latestRound(db, room);
@@ -877,7 +861,7 @@ export async function analyzeRound(
   roundId?: string | null,
   options?: { lensId?: string | null; buckets?: string[] | null },
 ) {
-  const db = readDb();
+  const db = await readDb();
   const room = mustHost(db, code, hostKey);
   const round = roundId
     ? db.rounds.find((item) => item.id === roundId && item.roomId === room.id)
@@ -923,7 +907,7 @@ export async function analyzeRound(
     layout: lens.layout,
     bucketLabels,
   };
-  return updateDb((next) => {
+  return await updateDb((next) => {
     if (!next.rounds.some((item) => item.id === round.id)) {
       throw new ChorusError("That round is not in this room.", 404);
     }
@@ -935,7 +919,7 @@ export async function analyzeRound(
   });
 }
 
-function tickReplay() {
+async function tickReplay() {
   const state = runtime();
   if (!state.replay) return;
   if (state.replay.cursor >= SAMPLE_LINES.length) {
@@ -945,17 +929,17 @@ function tickReplay() {
   const line = SAMPLE_LINES[state.replay.cursor]!;
   state.replay.cursor += 1;
   const code = state.replay.code;
-  updateDb((db) => addScripted(db, line, Date.now(), code));
+  await updateDb((db) => addScripted(db, line, Date.now(), code));
   if (state.replay && state.replay.cursor >= SAMPLE_LINES.length) stopReplay();
 }
 
-export function startReplay(code: string, hostKey: string, options?: { timer?: boolean }) {
-  const db = readDb();
+export async function startReplay(code: string, hostKey: string, options?: { timer?: boolean }) {
+  const db = await readDb();
   const room = mustHost(db, code, hostKey);
   if (!room.isDemo) throw new ChorusError("Replay is only available on a sample room.", 400);
   const roomCode = room.code;
   stopReplay();
-  updateDb((next) => {
+  await updateDb((next) => {
     const preserved = clearSampleRoom(next, roomCode);
     insertSampleRoom(next, "shell", {
       code: roomCode,
@@ -970,27 +954,29 @@ export function startReplay(code: string, hostKey: string, options?: { timer?: b
   };
   runtime().replay = replay;
   if (options?.timer !== false) {
-    replay.timer = setInterval(tickReplay, 800);
+    replay.timer = setInterval(() => {
+      void tickReplay();
+    }, 800);
   }
   return { total: SAMPLE_LINES.length };
 }
 
-export function pumpReplay() {
+export async function pumpReplay() {
   const state = runtime();
   if (!state.replay) return false;
-  tickReplay();
+  await tickReplay();
   return runtime().replay !== null;
 }
 
-export function restoreDemo(code: string, hostKey: string) {
-  const db = readDb();
+export async function restoreDemo(code: string, hostKey: string) {
+  const db = await readDb();
   const room = mustHost(db, code, hostKey);
   if (!room.isDemo) {
     throw new ChorusError("Replay is only available on a sample room.", 400);
   }
   const roomCode = room.code;
   stopReplay();
-  updateDb((next) => {
+  await updateDb((next) => {
     const preserved = clearSampleRoom(next, roomCode);
     insertSampleRoom(next, "full", {
       code: roomCode,
@@ -999,8 +985,8 @@ export function restoreDemo(code: string, hostKey: string) {
   });
 }
 
-export function ensureDemo() {
-  updateDb((db) => {
+export async function ensureDemo() {
+  await updateDb((db) => {
     // Shared DEMO exists for students to join; its host key is never returned by an API.
     if (!db.rooms.some((room) => room.code === DEMO_CODE)) {
       insertSampleRoom(db, "full", { code: DEMO_CODE });
@@ -1013,13 +999,13 @@ export function ensureDemo() {
  * Does not return the shared DEMO room host key — each open gets a fresh room + key,
  * the same pattern as creating any other room.
  */
-export function openSample() {
-  return updateDb((db) => {
+export async function openSample() {
+  return await updateDb((db) => {
     const room = insertSampleRoom(db, "full", { code: makeCode(db) });
     return { code: room.code, hostKey: room.hostKey, title: room.title };
   });
 }
 
-export function assertRoom(code: string) {
-  mustRoom(readDb(), code);
+export async function assertRoom(code: string) {
+  mustRoom(await readDb(), code);
 }

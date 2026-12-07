@@ -11,7 +11,7 @@ export async function POST(request: Request, ctx: Ctx) {
     const token = seatOf(request);
     if (!token) throw new ChorusError("Join the room before sending a response.", 401);
     const body = await readJson(request);
-    return json(submitResponse(code, token, String(body.text ?? "")), 201);
+    return json(await submitResponse(code, token, String(body.text ?? "")), 201);
   } catch (error) {
     return fail(error);
   }

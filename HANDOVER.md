@@ -66,7 +66,7 @@ The long list of grouping modes (misconceptions, CER, PEEL, custom rubrics, Q↔
 
 ## Publish it
 
-Chorus is a Next.js app with its own API. It is not a static site. Rooms, responses, and groupings are one JSON file on the server:
+Chorus is a Next.js app with its own API. It is not a static site. Rooms, responses, and groupings live in one JSON document: locally that can be a file (`CHORUS_DATA`) or in-memory PGlite; the published app uses Postgres (`cursor-app.json` + `migrations/`).
 
 ```bash
 # default: ./data/chorus.json

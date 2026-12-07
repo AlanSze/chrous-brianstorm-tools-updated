@@ -11,7 +11,7 @@ export async function PATCH(request: Request, ctx: Ctx) {
     if (typeof body.hidden !== "boolean") {
       return json({ error: "Say whether the response should be hidden." }, 400);
     }
-    setResponseHidden(code, hostKeyOf(request), id, body.hidden);
+    await setResponseHidden(code, hostKeyOf(request), id, body.hidden);
     return json({ ok: true });
   } catch (error) {
     return fail(error);

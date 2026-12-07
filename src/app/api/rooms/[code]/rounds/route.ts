@@ -11,11 +11,11 @@ export async function POST(request: Request, ctx: Ctx) {
     const body = await readJson(request);
     const hostKey = hostKeyOf(request);
     if (body.action === "lock" || body.action === "unlock") {
-      setLatestLocked(code, hostKey, body.action === "lock");
+      await setLatestLocked(code, hostKey, body.action === "lock");
       return json({ ok: true });
     }
     if (body.action === "open") {
-      return json(openRound(code, hostKey, String(body.prompt ?? "")), 201);
+      return json(await openRound(code, hostKey, String(body.prompt ?? "")), 201);
     }
     throw new ChorusError("Choose lock, unlock, or a new prompt.", 400);
   } catch (error) {

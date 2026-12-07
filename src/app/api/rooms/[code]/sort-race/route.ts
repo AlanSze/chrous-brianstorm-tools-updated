@@ -27,7 +27,7 @@ export async function POST(request: Request, ctx: Ctx) {
           })
         : [];
       return json(
-        openSortRace(code, hostKeyOf(request), {
+        await openSortRace(code, hostKeyOf(request), {
           prompt: String(body.prompt ?? ""),
           labels,
           items,
@@ -37,7 +37,7 @@ export async function POST(request: Request, ctx: Ctx) {
     }
 
     if (action === "start") {
-      return json(startSortRace(code, hostKeyOf(request)));
+      return json(await startSortRace(code, hostKeyOf(request)));
     }
 
     if (action === "submit") {
@@ -50,7 +50,7 @@ export async function POST(request: Request, ctx: Ctx) {
           })
         : [];
       return json(
-        submitSortRace(code, token, {
+        await submitSortRace(code, token, {
           startedAt: Number(body.startedAt),
           assignments,
         }),

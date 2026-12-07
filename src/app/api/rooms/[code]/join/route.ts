@@ -9,7 +9,7 @@ export async function POST(request: Request, ctx: Ctx) {
     const { code } = await ctx.params;
     const body = await readJson(request);
     const name = typeof body.displayName === "string" ? body.displayName : null;
-    return json(joinRoom(code, name), 201);
+    return json(await joinRoom(code, name), 201);
   } catch (error) {
     return fail(error);
   }

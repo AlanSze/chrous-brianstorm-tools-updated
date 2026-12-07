@@ -9,7 +9,7 @@ export async function GET(request: NextRequest, ctx: Ctx) {
   try {
     await live();
     const { code } = await ctx.params;
-    assertRoom(code);
+    await assertRoom(code);
     const url = `${request.nextUrl.origin}/join/${code.toUpperCase()}`;
     const svg = await QRCode.toString(url, {
       type: "svg",

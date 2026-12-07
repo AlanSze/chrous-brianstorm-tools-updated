@@ -5,7 +5,7 @@ import { openSample } from "@/lib/store";
 export async function POST() {
   try {
     await live();
-    return json(openSample());
+    return json(await openSample());
   } catch (error) {
     return fail(error);
   }

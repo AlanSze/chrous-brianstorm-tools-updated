@@ -7,7 +7,7 @@ export async function GET(request: Request, ctx: Ctx) {
   try {
     await live();
     const { code } = await ctx.params;
-    return json(hostView(code, hostKeyOf(request)));
+    return json(await hostView(code, hostKeyOf(request)));
   } catch (error) {
     return fail(error);
   }

@@ -10,9 +10,9 @@ export async function POST(request: Request, ctx: Ctx) {
     const { code } = await ctx.params;
     const body = await readJson(request);
     const hostKey = hostKeyOf(request);
-    if (body.mode === "play") return json(startReplay(code, hostKey));
+    if (body.mode === "play") return json(await startReplay(code, hostKey));
     if (body.mode === "restore") {
-      restoreDemo(code, hostKey);
+      await restoreDemo(code, hostKey);
       return json({ ok: true });
     }
     throw new ChorusError("Choose play or restore.", 400);

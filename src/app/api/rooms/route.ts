@@ -29,7 +29,7 @@ export async function POST(request: Request) {
               : [],
           }
         : undefined;
-    const room = createRoom({
+    const room = await createRoom({
       title: String(body.title ?? ""),
       prompt: String(body.prompt ?? ""),
       showCloudToStudents: body.showCloudToStudents === true,

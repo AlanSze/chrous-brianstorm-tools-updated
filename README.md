@@ -53,7 +53,7 @@ The model is asked to return themes, tensions, follow-up prompts, and cloud conc
 
 Hide a response to drop it from the cloud and from the next grouping. Delete a room when the seminar is over. The sample room cannot be deleted; replay it instead.
 
-Responses are stored in `data/chorus.json` on the server running Chorus. That file is local to the machine. Do not put this server on the public internet without a host gate of your own: anyone who can open the teacher URL for the sample can replay it, and a real room is only as private as its host key.
+Responses are stored as one JSON document on the server. Locally that is usually a file (`data/chorus.json` or `CHORUS_DATA`) or PGlite; the published Grok Build app uses Postgres. Do not put an ungated server on the public internet: a real room is only as private as its host key.
 
 ## Decisions worth challenging
 

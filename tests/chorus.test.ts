@@ -31,15 +31,15 @@ import { groupLocallyWithLens, LENSES, lensById, publicCategories } from "@/lib/
 import { buildSortResults, parseAnswerKey, parseItemLines, parseLabelLines } from "@/lib/sort-race";
 import { layoutCloud } from "@/lib/wordcloud";
 
-beforeEach(() => {
+beforeEach(async () => {
   delete process.env.LLM_API_KEY;
   delete process.env.OPENAI_API_KEY;
-  resetStoreForTests();
+  await resetStoreForTests();
 });
 
-afterEach(() => {
+afterEach(async () => {
   vi.unstubAllGlobals();
-  resetStoreForTests();
+  await resetStoreForTests();
 });
 
 function facetMajority(facet: SampleFacet) {
@@ -68,7 +68,7 @@ function facetMajority(facet: SampleFacet) {
 }
 
 describe("local grouping of the sample discussion", () => {
-  it("covers every response once and keeps the main threads together", () => {
+  it("covers every response once and keeps the main threads together", async () => {
     const feedback = facetMajority("feedback");
     const { grouped } = feedback;
     const ids = grouped.themes.flatMap((theme) => theme.responseIds);
@@ -102,14 +102,14 @@ describe("local grouping of the sample discussion", () => {
     }
   });
 
-  it("is deterministic", () => {
+  it("is deterministic", async () => {
     const items = SAMPLE_LINES.map((line, index) => ({ id: `s${index}`, text: line.text }));
     expect(groupLocally(SAMPLE_PROMPT, items)).toEqual(groupLocally(SAMPLE_PROMPT, [...items].reverse()));
   });
 });
 
 describe("model output repair", () => {
-  it("drops unknown ids and keeps missed responses visible", () => {
+  it("drops unknown ids and keeps missed responses visible", async () => {
     const draft = normalizeModelResult(
       {
         overview: "Two threads, and one left out.",
@@ -137,7 +137,7 @@ describe("model output repair", () => {
 });
 
 describe("word cloud layout", () => {
-  it("keeps words inside the frame without stacking them", () => {
+  it("keeps words inside the frame without stacking them", async () => {
     const words = [
       "Draft",
       "Feedback",
@@ -185,7 +185,7 @@ describe("concept details", () => {
     { id: "c", text: "The projector in this room is still fuzzy." },
   ];
 
-  it("opens the lines that use the word, inside its theme", () => {
+  it("opens the lines that use the word, inside its theme", async () => {
     const detail = detailForConcept({ text: "Draft", themeId: "th_1" }, responses, [
       { id: "th_1", label: "Draft & Feedback", summary: "People want notes on a draft.", responseIds: ["a", "b"] },
       { id: "th_2", label: "Projector", summary: "The room itself.", responseIds: ["c"] },
@@ -195,7 +195,7 @@ describe("concept details", () => {
     expect(detail.quotes.map((quote) => quote.id)).toEqual(["a", "b"]);
   });
 
-  it("keeps a lone theme visible when the wording does not repeat", () => {
+  it("keeps a lone theme visible when the wording does not repeat", async () => {
     const detail = detailForConcept({ text: "Board", themeId: "th_2" }, responses, [
       { id: "th_2", label: "Projector", summary: "The room itself.", responseIds: ["c"] },
     ]);
@@ -205,27 +205,27 @@ describe("concept details", () => {
 });
 
 describe("room flow", () => {
-  it("keeps names and other people's sentences off the student view", () => {
-    const room = createRoom({
+  it("keeps names and other people's sentences off the student view", async () => {
+    const room = await createRoom({
       title: "Wednesday seminar",
       prompt: "What is getting in the way of the discussion?",
       showCloudToStudents: false,
       askForNames: true,
       maxPerPerson: 3,
     });
-    const maya = joinRoom(room.code, "Maya Chen");
-    const jonah = joinRoom(room.code, null);
+    const maya = await joinRoom(room.code, "Maya Chen");
+    const jonah = await joinRoom(room.code, null);
     const sentence = "The silence after a hard question is the thing I want us to protect from rushing.";
-    submitResponse(room.code, maya.token, sentence);
-    submitResponse(room.code, jonah.token, "I need a moment before I speak.");
+    await submitResponse(room.code, maya.token, sentence);
+    await submitResponse(room.code, jonah.token, "I need a moment before I speak.");
 
-    const host = hostView(room.code, room.hostKey);
+    const host = await hostView(room.code, room.hostKey);
     expect(host.responses.map((response) => response.participant.label).sort()).toEqual([
       "Maya Chen",
       "Unnamed · 1",
     ]);
 
-    const student = studentView(room.code, jonah.token);
+    const student = await studentView(room.code, jonah.token);
     const encoded = JSON.stringify(student);
     expect(encoded).not.toContain(sentence);
     expect(encoded).not.toContain("Maya Chen");
@@ -233,106 +233,106 @@ describe("room flow", () => {
     expect(student.concepts).toBeNull();
     expect(student.myResponses).toHaveLength(1);
 
-    setCloudVisibility(room.code, room.hostKey, true);
-    const revealed = studentView(room.code, jonah.token);
+    await setCloudVisibility(room.code, room.hostKey, true);
+    const revealed = await studentView(room.code, jonah.token);
     expect(revealed.concepts?.length).toBeGreaterThan(0);
     expect(JSON.stringify(revealed)).not.toContain(sentence);
   });
 
   it("locks a round, caps responses, hides a line from the grouping, and opens the next question", async () => {
-    const room = createRoom({
+    const room = await createRoom({
       title: "Studio",
       prompt: "Where should we start?",
       showCloudToStudents: false,
       askForNames: false,
       maxPerPerson: 1,
     });
-    const a = joinRoom(room.code, "Ignored Name");
-    const b = joinRoom(room.code, "Also ignored");
-    const c = joinRoom(room.code, null);
+    const a = await joinRoom(room.code, "Ignored Name");
+    const b = await joinRoom(room.code, "Also ignored");
+    const c = await joinRoom(room.code, null);
     expect(a.participant.sharedName).toBe(false);
-    const first = submitResponse(room.code, a.token, "Start with the reading.");
-    submitResponse(room.code, b.token, "Start with a sketch.");
-    submitResponse(room.code, c.token, "Start with a question we can't answer yet.");
-    expect(() => submitResponse(room.code, a.token, "Another one.")).toThrow(ChorusError);
+    const first = await submitResponse(room.code, a.token, "Start with the reading.");
+    await submitResponse(room.code, b.token, "Start with a sketch.");
+    await submitResponse(room.code, c.token, "Start with a question we can't answer yet.");
+    await expect(submitResponse(room.code, a.token, "Another one.")).rejects.toThrow(ChorusError);
 
-    setLatestLocked(room.code, room.hostKey, true);
-    const late = joinRoom(room.code, null);
-    expect(() => submitResponse(room.code, late.token, "Too late.")).toThrow(/closed/);
+    await setLatestLocked(room.code, room.hostKey, true);
+    const late = await joinRoom(room.code, null);
+    await expect(submitResponse(room.code, late.token, "Too late.")).rejects.toThrow(/closed/);
 
-    setResponseHidden(room.code, room.hostKey, first.id, true);
+    await setResponseHidden(room.code, room.hostKey, first.id, true);
     const analysis = await analyzeRound(room.code, room.hostKey);
     const ids = analysis.themes.flatMap((theme) => theme.responseIds);
     expect(ids).not.toContain(first.id);
     expect(ids).toHaveLength(2);
 
-    const next = openRound(room.code, room.hostKey, "What would you try in the first ten minutes?");
+    const next = await openRound(room.code, room.hostKey, "What would you try in the first ten minutes?");
     expect(next.index).toBe(2);
-    const host = hostView(room.code, room.hostKey);
+    const host = await hostView(room.code, room.hostKey);
     expect(host.rounds[0]?.status).toBe("locked");
     expect(host.activeRoundId).toBe(next.id);
-    submitResponse(room.code, a.token, "I would read one page aloud.");
-    expect(studentView(room.code, a.token).round?.prompt).toMatch(/first ten minutes/);
+    await submitResponse(room.code, a.token, "I would read one page aloud.");
+    expect((await studentView(room.code, a.token)).round?.prompt).toMatch(/first ten minutes/);
 
-    const markdown = discussionMarkdown(hostView(room.code, room.hostKey), host.rounds[0]!.id);
+    const markdown = discussionMarkdown(await hostView(room.code, room.hostKey), host.rounds[0]!.id);
     expect(markdown).toContain("Start with a sketch.");
     expect(markdown).not.toContain("Start with the reading.");
   });
 
-  it("rejects a bad host key and deletes a real room", () => {
-    const room = createRoom({
+  it("rejects a bad host key and deletes a real room", async () => {
+    const room = await createRoom({
       title: "Section B",
       prompt: "What should we carry into next week?",
       showCloudToStudents: false,
       askForNames: true,
       maxPerPerson: 3,
     });
-    expect(() => hostView(room.code, "not-the-key")).toThrow(/host key/);
-    deleteRoom(room.code, room.hostKey);
-    expect(() => studentView(room.code, null)).toThrow(/No room/);
+    await expect(hostView(room.code, "not-the-key")).rejects.toThrow(/host key/);
+    await deleteRoom(room.code, room.hostKey);
+    await expect(studentView(room.code, null)).rejects.toThrow(/No room/);
   });
 
-  it("plays and restores a private sample copy without exposing the shared DEMO key", () => {
-    const sample = openSample();
+  it("plays and restores a private sample copy without exposing the shared DEMO key", async () => {
+    const sample = await openSample();
     expect(sample.code).not.toBe(DEMO_CODE);
     expect(sample.hostKey.length).toBeGreaterThanOrEqual(24);
-    const before = hostView(sample.code, sample.hostKey);
+    const before = await hostView(sample.code, sample.hostKey);
     expect(before.responses.length).toBe(SAMPLE_LINES.length);
     expect(before.analyses[0]?.source).toBe("local");
     expect(before.room.title).toBe("How we use AI here");
     expect(before.room.isDemo).toBe(true);
 
-    startReplay(sample.code, sample.hostKey, { timer: false });
-    expect(hostView(sample.code, sample.hostKey).responses).toHaveLength(0);
-    expect(hostView(sample.code, sample.hostKey).replay?.running).toBe(true);
-    pumpReplay();
-    const mid = hostView(sample.code, sample.hostKey);
+    await startReplay(sample.code, sample.hostKey, { timer: false });
+    expect((await hostView(sample.code, sample.hostKey)).responses).toHaveLength(0);
+    expect((await hostView(sample.code, sample.hostKey)).replay?.running).toBe(true);
+    await pumpReplay();
+    const mid = await hostView(sample.code, sample.hostKey);
     expect(mid.responses).toHaveLength(1);
     expect(mid.responses[0]?.text).toBe(SAMPLE_LINES[0]?.text);
-    expect(JSON.stringify(studentView(sample.code, null))).not.toContain(SAMPLE_LINES[0]!.text);
+    expect(JSON.stringify(await studentView(sample.code, null))).not.toContain(SAMPLE_LINES[0]!.text);
 
-    restoreDemo(sample.code, sample.hostKey);
-    expect(hostView(sample.code, sample.hostKey).responses).toHaveLength(SAMPLE_LINES.length);
-    expect(hostView(sample.code, sample.hostKey).replay).toBeNull();
+    await restoreDemo(sample.code, sample.hostKey);
+    expect((await hostView(sample.code, sample.hostKey)).responses).toHaveLength(SAMPLE_LINES.length);
+    expect((await hostView(sample.code, sample.hostKey)).replay).toBeNull();
     // Private sample copies can be deleted; only the shared DEMO code is permanent.
-    deleteRoom(sample.code, sample.hostKey);
-    expect(() => studentView(sample.code, null)).toThrow(/No room/);
+    await deleteRoom(sample.code, sample.hostKey);
+    await expect(studentView(sample.code, null)).rejects.toThrow(/No room/);
   });
 
   it("falls back when the model cannot be reached", async () => {
     process.env.LLM_API_KEY = "test-key";
     process.env.LLM_MODEL = "test-model";
-    const room = createRoom({
+    const room = await createRoom({
       title: "Lab",
       prompt: "What should we change?",
       showCloudToStudents: false,
       askForNames: true,
       maxPerPerson: 3,
     });
-    const a = joinRoom(room.code, "Ari");
-    const b = joinRoom(room.code, "Noor");
-    submitResponse(room.code, a.token, "Give feedback on the draft, not the final wording.");
-    submitResponse(room.code, b.token, "The paid plan shuts people out.");
+    const a = await joinRoom(room.code, "Ari");
+    const b = await joinRoom(room.code, "Noor");
+    await submitResponse(room.code, a.token, "Give feedback on the draft, not the final wording.");
+    await submitResponse(room.code, b.token, "The paid plan shuts people out.");
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => new Response("nope", { status: 503 })),
@@ -346,19 +346,19 @@ describe("room flow", () => {
 
 describe("lens library", () => {
   it("caches one analysis per lens and sorts into custom buckets", async () => {
-    const room = createRoom({
+    const room = await createRoom({
       title: "Buckets",
       prompt: "Sort these claims about sources.",
       showCloudToStudents: false,
       askForNames: false,
       maxPerPerson: 3,
     });
-    const a = joinRoom(room.code, null);
-    const b = joinRoom(room.code, null);
-    const c = joinRoom(room.code, null);
-    submitResponse(room.code, a.token, "Always check a claim against a trusted source.");
-    submitResponse(room.code, b.token, "Models can invent sources that look real.");
-    submitResponse(room.code, c.token, "Maybe the projector is too fuzzy to read.");
+    const a = await joinRoom(room.code, null);
+    const b = await joinRoom(room.code, null);
+    const c = await joinRoom(room.code, null);
+    await submitResponse(room.code, a.token, "Always check a claim against a trusted source.");
+    await submitResponse(room.code, b.token, "Models can invent sources that look real.");
+    await submitResponse(room.code, c.token, "Maybe the projector is too fuzzy to read.");
 
     const themes = await analyzeRound(room.code, room.hostKey, null, { lensId: "themes" });
     expect(themes.lensId).toBe("themes");
@@ -384,7 +384,7 @@ describe("lens library", () => {
       "Aside",
     ]);
 
-    const host = hostView(room.code, room.hostKey);
+    const host = await hostView(room.code, room.hostKey);
     expect(host.lenses.map((lens) => lens.id)).toContain("questions_answers");
     expect(host.lenses.some((lens) => lens.id === "peel")).toBe(true);
     expect(host.lensCategories.some((category) => category.id === "subject" && category.count > 0)).toBe(
@@ -393,7 +393,7 @@ describe("lens library", () => {
     expect(host.analyses.filter((item) => item.roundId === host.activeRoundId)).toHaveLength(3);
   });
 
-  it("presets the brainstorm into subject categories", () => {
+  it("presets the brainstorm into subject categories", async () => {
     const categories = publicCategories();
     expect(categories.map((item) => item.id)).toEqual([
       "core",
@@ -420,7 +420,7 @@ describe("lens library", () => {
     );
   });
 
-  it("pairs questions with answers and flags consensus outliers locally", () => {
+  it("pairs questions with answers and flags consensus outliers locally", async () => {
     const items = [
       { id: "q1", text: "Why do drafts need a human reader?" },
       { id: "a1", text: "Because a human catches tone the model flattens." },
@@ -448,7 +448,7 @@ describe("lens library", () => {
 });
 
 describe("sort race", () => {
-  it("parses imports and ranks common errors", () => {
+  it("parses imports and ranks common errors", async () => {
     const labels = parseLabelLines("Accurate\nMisconception");
     const items = parseItemLines("Invented citation\nCheck the source");
     const key = parseAnswerKey(
@@ -503,8 +503,8 @@ describe("sort race", () => {
     expect(results.commonErrors[0]?.wrongRate).toBe(1);
   });
 
-  it("lets students race and shows common errors on the desk", () => {
-    const room = createRoom({
+  it("lets students race and shows common errors on the desk", async () => {
+    const room = await createRoom({
       title: "Literacy race",
       prompt: "Sort each claim.",
       showCloudToStudents: false,
@@ -520,15 +520,15 @@ describe("sort race", () => {
         ],
       },
     });
-    const host = hostView(room.code, room.hostKey);
+    const host = await hostView(room.code, room.hostKey);
     expect(host.rounds[0]?.kind).toBe("sort_race");
     expect(host.rounds[0]?.sortRace?.startedAt).toBeNull();
 
-    const maya = joinRoom(room.code, "Maya");
-    const before = studentView(room.code, maya.token);
+    const maya = await joinRoom(room.code, "Maya");
+    const before = await studentView(room.code, maya.token);
     expect(before.sortRace?.submitted).toBe(false);
     expect(before.sortRace?.items[0]).not.toHaveProperty("correctLabelId");
-    expect(() =>
+    await expect(
       submitSortRace(room.code, maya.token, {
         startedAt: Date.now(),
         assignments: before.sortRace!.items.map((item, index) => ({
@@ -536,15 +536,15 @@ describe("sort race", () => {
           labelId: before.sortRace!.labels[index % 2]!.id,
         })),
       }),
-    ).toThrow(/start the race/);
+    ).rejects.toThrow(/start the race/);
 
-    startSortRace(room.code, room.hostKey);
-    const live = studentView(room.code, maya.token);
+    await startSortRace(room.code, room.hostKey);
+    const live = await studentView(room.code, maya.token);
     const labels = live.sortRace!.labels;
     const accurate = labels.find((label) => label.name === "Accurate")!.id;
     const wrong = labels.find((label) => label.name === "Misconception")!.id;
     const byText = new Map(live.sortRace!.items.map((item) => [item.text, item.id]));
-    submitSortRace(room.code, maya.token, {
+    await submitSortRace(room.code, maya.token, {
       startedAt: Date.now() - 3_000,
       assignments: [
         { itemId: byText.get("Models can invent sources")!, labelId: accurate },
@@ -553,10 +553,10 @@ describe("sort race", () => {
       ],
     });
 
-    const jon = joinRoom(room.code, "Jon");
-    const jonView = studentView(room.code, jon.token);
+    const jon = await joinRoom(room.code, "Jon");
+    const jonView = await studentView(room.code, jon.token);
     const jonItems = new Map(jonView.sortRace!.items.map((item) => [item.text, item.id]));
-    submitSortRace(room.code, jon.token, {
+    await submitSortRace(room.code, jon.token, {
       startedAt: Date.now() - 2_000,
       assignments: [
         { itemId: jonItems.get("Models can invent sources")!, labelId: accurate },
@@ -565,14 +565,14 @@ describe("sort race", () => {
       ],
     });
 
-    const after = hostView(room.code, room.hostKey);
+    const after = await hostView(room.code, room.hostKey);
     expect(after.rounds[0]?.sortRace?.results.finished).toBe(2);
     expect(after.rounds[0]?.sortRace?.results.standing[0]?.label).toMatch(/Jon|Maya/);
     expect(after.rounds[0]?.sortRace?.results.commonErrors.some((item) => /invent sources/i.test(item.text))).toBe(
       true,
     );
 
-    openSortRace(room.code, room.hostKey, {
+    await openSortRace(room.code, room.hostKey, {
       prompt: "Second heat",
       labels: ["Fact", "Opinion"],
       items: [
@@ -581,7 +581,7 @@ describe("sort race", () => {
         { text: "Ice melts above 0C", correctLabel: "Fact" },
       ],
     });
-    expect(hostView(room.code, room.hostKey).rounds).toHaveLength(2);
-    expect(hostView(room.code, room.hostKey).rounds[1]?.kind).toBe("sort_race");
+    expect((await hostView(room.code, room.hostKey)).rounds).toHaveLength(2);
+    expect((await hostView(room.code, room.hostKey)).rounds[1]?.kind).toBe("sort_race");
   });
 });
