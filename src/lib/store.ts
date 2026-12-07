@@ -1,7 +1,7 @@
 import { randomBytes, timingSafeEqual } from "crypto";
 import fs from "fs";
 import path from "path";
-import { DEMO_CODE, DEMO_HOST_KEY } from "@/lib/demo";
+import { DEMO_CODE } from "@/lib/demo";
 import { ChorusError } from "@/lib/errors";
 import { liveConcepts } from "@/lib/group";
 import {
@@ -290,12 +290,12 @@ function addScripted(db: DB, line: SampleLine, createdAt: number) {
   });
 }
 
-function insertDemo(db: DB, mode: "full" | "shell") {
+function insertDemo(db: DB, mode: "full" | "shell", hostKey?: string) {
   const now = Date.now();
   const room: Room = {
     id: rid("room"),
     code: DEMO_CODE,
-    hostKey: DEMO_HOST_KEY,
+    hostKey: hostKey && hostKey.length >= 16 ? hostKey : randomBytes(18).toString("hex"),
     title: SAMPLE_TITLE,
     createdAt: now,
     isDemo: true,
@@ -338,9 +338,10 @@ function insertDemo(db: DB, mode: "full" | "shell") {
   });
 }
 
-function removeDemo(db: DB) {
+function removeDemo(db: DB): string | null {
   const room = db.rooms.find((item) => item.code === DEMO_CODE);
-  if (!room) return;
+  if (!room) return null;
+  const preservedHostKey = room.hostKey;
   const roundIds = new Set(
     db.rounds.filter((round) => round.roomId === room.id).map((round) => round.id),
   );
@@ -350,6 +351,7 @@ function removeDemo(db: DB) {
   db.rounds = db.rounds.filter((round) => round.roomId !== room.id);
   db.participants = db.participants.filter((participant) => participant.roomId !== room.id);
   db.rooms = db.rooms.filter((item) => item.id !== room.id);
+  return preservedHostKey;
 }
 
 function buildSortConfig(input: OpenSortRaceInput): SortRaceConfig {
@@ -942,8 +944,8 @@ export function startReplay(code: string, hostKey: string, options?: { timer?: b
   if (!room.isDemo) throw new ChorusError("Replay is only available on the sample room.", 400);
   stopReplay();
   updateDb((next) => {
-    removeDemo(next);
-    insertDemo(next, "shell");
+    const preserved = removeDemo(next);
+    insertDemo(next, "shell", preserved ?? hostKey);
   });
   const replay: ReplayState = {
     cursor: 0,
@@ -967,24 +969,43 @@ export function pumpReplay() {
 
 export function restoreDemo(code: string, hostKey: string) {
   const db = readDb();
-  const room = db.rooms.find((item) => item.code === code.trim().toUpperCase());
-  if (room) mustHost(db, code, hostKey);
-  else if (code.trim().toUpperCase() !== DEMO_CODE || !keysMatch(hostKey, DEMO_HOST_KEY)) {
-    throw new ChorusError("That host key does not open this room.", 401);
-  }
-  if (room && !room.isDemo) {
+  const room = mustHost(db, code, hostKey);
+  if (!room.isDemo) {
     throw new ChorusError("Replay is only available on the sample room.", 400);
   }
   stopReplay();
   updateDb((next) => {
-    removeDemo(next);
-    insertDemo(next, "full");
+    const preserved = removeDemo(next);
+    insertDemo(next, "full", preserved ?? hostKey);
   });
+}
+
+function rotateWeakDemoHostKey(room: Room) {
+  // Older builds used a short fixed key that shipped in the browser. Replace weak keys in place.
+  if (room.isDemo && room.hostKey.length < 24) {
+    room.hostKey = randomBytes(18).toString("hex");
+  }
 }
 
 export function ensureDemo() {
   updateDb((db) => {
-    if (!db.rooms.some((room) => room.code === DEMO_CODE)) insertDemo(db, "full");
+    const existing = db.rooms.find((room) => room.code === DEMO_CODE);
+    if (!existing) insertDemo(db, "full");
+    else rotateWeakDemoHostKey(existing);
+  });
+}
+
+/** Open the sample desk: ensure the DEMO room exists and return its host key (not embedded in the client). */
+export function openSample() {
+  return updateDb((db) => {
+    let room = db.rooms.find((item) => item.code === DEMO_CODE);
+    if (!room) {
+      insertDemo(db, "full");
+      room = db.rooms.find((item) => item.code === DEMO_CODE);
+    }
+    if (!room) throw new ChorusError("Could not open the sample room.", 500);
+    rotateWeakDemoHostKey(room);
+    return { code: room.code, hostKey: room.hostKey, title: room.title };
   });
 }
 

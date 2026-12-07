@@ -1,2 +1,2 @@
+/** Public room code for the synthetic seminar. The host key is random and never hardcoded. */
 export const DEMO_CODE = "DEMO";
-export const DEMO_HOST_KEY = "demo-host-key";

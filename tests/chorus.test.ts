@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DEMO_CODE, DEMO_HOST_KEY } from "@/lib/demo";
+import { DEMO_CODE } from "@/lib/demo";
 import { ChorusError } from "@/lib/errors";
 import { groupLocally } from "@/lib/group";
 import { normalizeModelResult } from "@/lib/llm";
@@ -9,10 +9,10 @@ import {
   analyzeRound,
   createRoom,
   deleteRoom,
-  ensureDemo,
   hostView,
   joinRoom,
   openRound,
+  openSample,
   openSortRace,
   pumpReplay,
   resetStoreForTests,
@@ -293,25 +293,27 @@ describe("room flow", () => {
   });
 
   it("plays and restores the sample discussion", () => {
-    ensureDemo();
-    const before = hostView(DEMO_CODE, DEMO_HOST_KEY);
+    const sample = openSample();
+    expect(sample.code).toBe(DEMO_CODE);
+    expect(sample.hostKey.length).toBeGreaterThanOrEqual(24);
+    const before = hostView(sample.code, sample.hostKey);
     expect(before.responses.length).toBe(SAMPLE_LINES.length);
     expect(before.analyses[0]?.source).toBe("local");
     expect(before.room.title).toBe("How we use AI here");
 
-    startReplay(DEMO_CODE, DEMO_HOST_KEY, { timer: false });
-    expect(hostView(DEMO_CODE, DEMO_HOST_KEY).responses).toHaveLength(0);
-    expect(hostView(DEMO_CODE, DEMO_HOST_KEY).replay?.running).toBe(true);
+    startReplay(sample.code, sample.hostKey, { timer: false });
+    expect(hostView(sample.code, sample.hostKey).responses).toHaveLength(0);
+    expect(hostView(sample.code, sample.hostKey).replay?.running).toBe(true);
     pumpReplay();
-    const mid = hostView(DEMO_CODE, DEMO_HOST_KEY);
+    const mid = hostView(sample.code, sample.hostKey);
     expect(mid.responses).toHaveLength(1);
     expect(mid.responses[0]?.text).toBe(SAMPLE_LINES[0]?.text);
     expect(JSON.stringify(studentView(DEMO_CODE, null))).not.toContain(SAMPLE_LINES[0]!.text);
 
-    restoreDemo(DEMO_CODE, DEMO_HOST_KEY);
-    expect(hostView(DEMO_CODE, DEMO_HOST_KEY).responses).toHaveLength(SAMPLE_LINES.length);
-    expect(hostView(DEMO_CODE, DEMO_HOST_KEY).replay).toBeNull();
-    expect(() => deleteRoom(DEMO_CODE, DEMO_HOST_KEY)).toThrow(/sample room/);
+    restoreDemo(sample.code, sample.hostKey);
+    expect(hostView(sample.code, sample.hostKey).responses).toHaveLength(SAMPLE_LINES.length);
+    expect(hostView(sample.code, sample.hostKey).replay).toBeNull();
+    expect(() => deleteRoom(sample.code, sample.hostKey)).toThrow(/sample room/);
   });
 
   it("falls back when the model cannot be reached", async () => {

@@ -30,7 +30,6 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { useHydrated, useStoredValue } from "@/components/stored";
-import { DEMO_CODE, DEMO_HOST_KEY } from "@/lib/demo";
 import { discussionMarkdown } from "@/lib/markdown";
 import type { HostResponse, HostSnapshot, LensId } from "@/lib/types";
 
@@ -51,7 +50,7 @@ export function Desk({ code }: { code: string }) {
   const storageKey = `chorus.host.${code}`;
   const hydrated = useHydrated();
   const [storedKey, setStoredKey] = useStoredValue(storageKey);
-  const hostKey = code === DEMO_CODE ? DEMO_HOST_KEY : storedKey;
+  const hostKey = storedKey;
   const [pastedKey, setPastedKey] = useState("");
   const [pinned, setPinned] = useState<string | null>(null);
   const [view, setView] = useState<View>("cloud");
@@ -78,9 +77,9 @@ export function Desk({ code }: { code: string }) {
   }, [hostKey]);
   const onPollError = useCallback(
     (message: string) => {
-      if (code !== DEMO_CODE && /host key/i.test(message)) setStoredKey(null);
+      if (/host key/i.test(message)) setStoredKey(null);
     },
-    [code, setStoredKey],
+    [setStoredKey],
   );
   const poll = usePoll<HostSnapshot>(hostKey ? `/api/rooms/${code}/host` : null, headers, onPollError);
   const data = poll.data;

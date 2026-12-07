@@ -106,7 +106,19 @@ export function HomeScreen() {
         <Button
           variant="outline"
           size="touch"
-          onClick={() => router.push("/host/DEMO")}
+          onClick={() => {
+            void (async () => {
+              try {
+                const room = await api<{ code: string; hostKey: string }>("/api/demo", {
+                  method: "POST",
+                });
+                localStorage.setItem(`chorus.host.${room.code}`, room.hostKey);
+                router.push(`/host/${room.code}`);
+              } catch (error) {
+                toast.error(error instanceof Error ? error.message : "Could not open the sample.");
+              }
+            })();
+          }}
         >
           Open the sample
         </Button>
