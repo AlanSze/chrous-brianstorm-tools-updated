@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { api } from "@/components/api";
 import { Brand } from "@/components/brand";
 import { RoomFallback } from "@/components/room-fallback";
+import { SortRaceHostBoard, SortRaceSetup } from "@/components/sort-race-desk";
 import { TensionBoard } from "@/components/tension-board";
 import { ThemeBoard } from "@/components/theme-board";
 import { usePoll } from "@/components/use-poll";
@@ -53,6 +54,7 @@ export function Desk({ code }: { code: string }) {
   const [view, setView] = useState<View>("cloud");
   const [present, setPresent] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
+  const [raceOpen, setRaceOpen] = useState(false);
   const [replayOpen, setReplayOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [followUp, setFollowUp] = useState("");
@@ -158,6 +160,7 @@ export function Desk({ code }: { code: string }) {
   const visibleCount = responses.filter((item) => !item.hidden).length;
   const latest = data.rounds[data.rounds.length - 1]!;
   const isLatest = round.id === latest.id;
+  const isRace = round.kind === "sort_race";
   const themeIds = analysis?.themes.map((theme) => theme.id) ?? [];
   const legend = [
     ...(analysis?.themes.map((theme) => ({ id: theme.id, label: theme.label })) ?? []),
@@ -184,8 +187,11 @@ export function Desk({ code }: { code: string }) {
         <p className="text-sm text-[#5c5348]">{data.room.title}</p>
         <h1 className="mt-2 max-w-4xl font-serif text-4xl leading-tight sm:text-5xl">{round.prompt}</h1>
         <p className="mt-3 text-sm text-[#5c5348]" aria-live="polite">
-          {visibleCount} visible {visibleCount === 1 ? "response" : "responses"}
+          {isRace
+            ? `${round.sortRace?.results.finished ?? 0} ${(round.sortRace?.results.finished ?? 0) === 1 ? "finish" : "finishes"}`
+            : `${visibleCount} visible ${visibleCount === 1 ? "response" : "responses"}`}
           {data.rounds.length > 1 ? ` · Round ${round.index} of ${data.rounds.length}` : ""}
+          {isRace ? " · Sort race" : ""}
           {data.replay?.running ? ` · Playing the sample, ${data.replay.cursor} of ${data.replay.total}` : ""}
         </p>
       </div>
@@ -201,6 +207,7 @@ export function Desk({ code }: { code: string }) {
               }}
             >
               Round {item.index}
+              {item.kind === "sort_race" ? " · race" : ""}
               {item.status === "locked" ? " · closed" : ""}
             </Button>
           ))}
@@ -208,19 +215,21 @@ export function Desk({ code }: { code: string }) {
       ) : null}
 
       <div className="flex flex-wrap items-center gap-2">
-        <Button
-          variant="ochre"
-          size="touch"
-          disabled={busy !== null || visibleCount < 2}
-          onClick={() =>
-            run("group", async () => {
-              await api(`/api/rooms/${code}/analyze`, { json: { roundId: round.id }, headers: auth });
-              setView("themes");
-            })
-          }
-        >
-          {busy === "group" ? "Reading the room…" : analysis ? "Group again" : "Group the room"}
-        </Button>
+        {!isRace ? (
+          <Button
+            variant="ochre"
+            size="touch"
+            disabled={busy !== null || visibleCount < 2}
+            onClick={() =>
+              run("group", async () => {
+                await api(`/api/rooms/${code}/analyze`, { json: { roundId: round.id }, headers: auth });
+                setView("themes");
+              })
+            }
+          >
+            {busy === "group" ? "Reading the room…" : analysis ? "Group again" : "Group the room"}
+          </Button>
+        ) : null}
         {isLatest ? (
           <Button
             variant="outline"
@@ -240,24 +249,31 @@ export function Desk({ code }: { code: string }) {
         ) : (
           <p className="text-sm text-[#5c5348]">This round is closed. The live round is Round {latest.index}.</p>
         )}
-        <div className="flex items-center gap-2">
-          <Switch
-            id="student-cloud"
-            checked={data.room.showCloudToStudents}
-            onCheckedChange={(checked) =>
-              run("cloud", async () => {
-                await api(`/api/rooms/${code}`, {
-                  method: "PATCH",
-                  json: { showCloudToStudents: checked },
-                  headers: auth,
-                });
-              })
-            }
-          />
-          <Label htmlFor="student-cloud" className="font-normal">
-            Students can see the cloud
-          </Label>
-        </div>
+        {isLatest ? (
+          <Button variant="outline" size="touch" onClick={() => setRaceOpen(true)}>
+            Start a sort race
+          </Button>
+        ) : null}
+        {!isRace ? (
+          <div className="flex items-center gap-2">
+            <Switch
+              id="student-cloud"
+              checked={data.room.showCloudToStudents}
+              onCheckedChange={(checked) =>
+                run("cloud", async () => {
+                  await api(`/api/rooms/${code}`, {
+                    method: "PATCH",
+                    json: { showCloudToStudents: checked },
+                    headers: auth,
+                  });
+                })
+              }
+            />
+            <Label htmlFor="student-cloud" className="font-normal">
+              Students can see the cloud
+            </Label>
+          </div>
+        ) : null}
         {analysis ? (
           <Button
             variant="ghost"
@@ -289,134 +305,144 @@ export function Desk({ code }: { code: string }) {
       ) : null}
       {actionError ? <p className="text-sm text-[#9c3b3b]">{actionError}</p> : null}
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
-        <section className="min-w-0 space-y-4">
-          <Tabs
-            value={view}
-            onValueChange={(value) => {
-              if (value === "cloud" || value === "themes" || value === "tensions") setView(value);
-            }}
-          >
-            <TabsList>
-              <TabsTrigger value="cloud">Cloud</TabsTrigger>
-              <TabsTrigger value="themes">Themes</TabsTrigger>
-              <TabsTrigger value="tensions">Tensions</TabsTrigger>
-            </TabsList>
-          </Tabs>
-          <div className={view === "cloud" ? "h-[28rem]" : ""}>
-            {view === "cloud" ? (
-              <WordCloud
-                concepts={round.concepts}
-                themeIds={themeIds}
-                tone="paper"
-                legend={legend}
-                playful
-                showNames
-                quotes={responses
-                  .filter((response) => !response.hidden)
-                  .map((response) => ({
-                    id: response.id,
-                    text: response.text,
-                    label: response.participant.label,
-                  }))}
-                themes={analysis?.themes ?? []}
-              />
+      {isRace && round.sortRace ? (
+        <SortRaceHostBoard
+          code={code}
+          hostKey={hostKey}
+          race={round.sortRace}
+          busy={busy !== null}
+          onRefresh={() => poll.refresh()}
+        />
+      ) : (
+        <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+          <section className="min-w-0 space-y-4">
+            <Tabs
+              value={view}
+              onValueChange={(value) => {
+                if (value === "cloud" || value === "themes" || value === "tensions") setView(value);
+              }}
+            >
+              <TabsList>
+                <TabsTrigger value="cloud">Cloud</TabsTrigger>
+                <TabsTrigger value="themes">Themes</TabsTrigger>
+                <TabsTrigger value="tensions">Tensions</TabsTrigger>
+              </TabsList>
+            </Tabs>
+            <div className={view === "cloud" ? "h-[28rem]" : ""}>
+              {view === "cloud" ? (
+                <WordCloud
+                  concepts={round.concepts}
+                  themeIds={themeIds}
+                  tone="paper"
+                  legend={legend}
+                  playful
+                  showNames
+                  quotes={responses
+                    .filter((response) => !response.hidden)
+                    .map((response) => ({
+                      id: response.id,
+                      text: response.text,
+                      label: response.participant.label,
+                    }))}
+                  themes={analysis?.themes ?? []}
+                />
+              ) : null}
+              {view === "themes" ? (
+                <ThemeBoard
+                  overview={analysis?.overview ?? "The threads appear after you group the room."}
+                  themes={analysis?.themes ?? []}
+                  responses={responses}
+                  tone="paper"
+                />
+              ) : null}
+              {view === "tensions" ? (
+                <TensionBoard
+                  tensions={analysis?.tensions ?? []}
+                  themes={analysis?.themes ?? []}
+                  responses={responses.filter((item) => !item.hidden)}
+                  tone="paper"
+                  grouped={Boolean(analysis)}
+                />
+              ) : null}
+            </div>
+            {view === "cloud" && round.concepts.length > 0 ? (
+              <details>
+                <summary className="cursor-pointer text-sm text-[#5c5348]">Read the cloud as a list</summary>
+                <ol className="mt-2 space-y-1 text-sm">
+                  {[...round.concepts]
+                    .sort((a, b) => b.weight - a.weight || a.text.localeCompare(b.text))
+                    .map((concept) => (
+                      <li key={`${concept.text}-${concept.themeId}`}>
+                        {concept.text} <span className="text-[#5c5348]">· {concept.weight}</span>
+                      </li>
+                    ))}
+                </ol>
+              </details>
             ) : null}
-            {view === "themes" ? (
-              <ThemeBoard
-                overview={analysis?.overview ?? "The threads appear after you group the room."}
-                themes={analysis?.themes ?? []}
-                responses={responses}
-                tone="paper"
-              />
-            ) : null}
-            {view === "tensions" ? (
-              <TensionBoard
-                tensions={analysis?.tensions ?? []}
-                themes={analysis?.themes ?? []}
-                responses={responses.filter((item) => !item.hidden)}
-                tone="paper"
-                grouped={Boolean(analysis)}
-              />
-            ) : null}
-          </div>
-          {view === "cloud" && round.concepts.length > 0 ? (
-            <details>
-              <summary className="cursor-pointer text-sm text-[#5c5348]">Read the cloud as a list</summary>
-              <ol className="mt-2 space-y-1 text-sm">
-                {[...round.concepts]
-                  .sort((a, b) => b.weight - a.weight || a.text.localeCompare(b.text))
-                  .map((concept) => (
-                    <li key={`${concept.text}-${concept.themeId}`}>
-                      {concept.text} <span className="text-[#5c5348]">· {concept.weight}</span>
+
+            {analysis && analysis.followUps.length > 0 ? (
+              <div className="space-y-3 rounded-2xl border border-[#d9cdb8] bg-[#faf6ef] p-4">
+                <h2 className="font-serif text-2xl">Ask this next</h2>
+                <ul className="space-y-2">
+                  {analysis.followUps.map((prompt) => (
+                    <li key={prompt}>
+                      <button
+                        type="button"
+                        className="text-left text-sm leading-relaxed underline-offset-4 hover:underline"
+                        onClick={() => setFollowUp(prompt)}
+                      >
+                        {prompt}
+                      </button>
                     </li>
                   ))}
-              </ol>
-            </details>
-          ) : null}
-
-          {analysis && analysis.followUps.length > 0 ? (
-            <div className="space-y-3 rounded-2xl border border-[#d9cdb8] bg-[#faf6ef] p-4">
-              <h2 className="font-serif text-2xl">Ask this next</h2>
-              <ul className="space-y-2">
-                {analysis.followUps.map((prompt) => (
-                  <li key={prompt}>
-                    <button
-                      type="button"
-                      className="text-left text-sm leading-relaxed underline-offset-4 hover:underline"
-                      onClick={() => setFollowUp(prompt)}
-                    >
-                      {prompt}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-              <form
-                className="space-y-2"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  void run("round", async () => {
-                    await api(`/api/rooms/${code}/rounds`, {
-                      json: { action: "open", prompt: followUp },
-                      headers: auth,
+                </ul>
+                <form
+                  className="space-y-2"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void run("round", async () => {
+                      await api(`/api/rooms/${code}/rounds`, {
+                        json: { action: "open", prompt: followUp },
+                        headers: auth,
+                      });
+                      setPinned(null);
+                      setFollowUp("");
+                      setView("cloud");
                     });
-                    setPinned(null);
-                    setFollowUp("");
-                    setView("cloud");
-                  });
-                }}
-              >
-                <Label htmlFor="next-prompt">Next question</Label>
-                <Textarea
-                  id="next-prompt"
-                  value={followUp}
-                  maxLength={280}
-                  onChange={(event) => setFollowUp(event.target.value)}
-                  placeholder="Or write your own."
-                />
-                <Button type="submit" disabled={busy !== null || followUp.trim().length === 0}>
-                  Publish next round
-                </Button>
-              </form>
-            </div>
-          ) : null}
-        </section>
+                  }}
+                >
+                  <Label htmlFor="next-prompt">Next question</Label>
+                  <Textarea
+                    id="next-prompt"
+                    value={followUp}
+                    maxLength={280}
+                    onChange={(event) => setFollowUp(event.target.value)}
+                    placeholder="Or write your own."
+                  />
+                  <Button type="submit" disabled={busy !== null || followUp.trim().length === 0}>
+                    Publish next round
+                  </Button>
+                </form>
+              </div>
+            ) : null}
+          </section>
 
-        <Feed
-          responses={responses}
-          glow={glow}
-          busy={busy !== null}
-          onToggle={(response) =>
-            run("hide", async () => {
-              await api(`/api/rooms/${code}/responses/${response.id}`, {
-                method: "PATCH",
-                json: { hidden: !response.hidden },
-                headers: auth,
-              });
-            })
-          }
-        />
-      </div>
+          <Feed
+            responses={responses}
+            glow={glow}
+            busy={busy !== null}
+            onToggle={(response) =>
+              run("hide", async () => {
+                await api(`/api/rooms/${code}/responses/${response.id}`, {
+                  method: "PATCH",
+                  json: { hidden: !response.hidden },
+                  headers: auth,
+                });
+              })
+            }
+          />
+        </div>
+      )}
 
       <footer className="flex flex-wrap gap-2 border-t border-[#d9cdb8] pt-4">
         {data.room.isDemo ? (
@@ -445,7 +471,8 @@ export function Desk({ code }: { code: string }) {
       {present ? (
         <Presenter
           prompt={round.prompt}
-          count={visibleCount}
+          count={isRace ? round.sortRace?.results.finished ?? 0 : visibleCount}
+          countLabel={isRace ? "finishes" : "responses"}
           view={view}
           setView={setView}
           onClose={() => setPresent(false)}
@@ -454,8 +481,29 @@ export function Desk({ code }: { code: string }) {
           legend={legend}
           analysis={analysis}
           responses={responses.filter((item) => !item.hidden)}
+          sortRace={round.sortRace}
         />
       ) : null}
+
+      <Dialog open={raceOpen} onOpenChange={setRaceOpen}>
+        <DialogContent className="max-h-[90vh] overflow-auto sm:max-w-xl">
+          <DialogHeader>
+            <DialogTitle className="font-serif text-2xl">Sort race</DialogTitle>
+            <DialogDescription>
+              Students compete to label your cards. Names stay on this desk.
+            </DialogDescription>
+          </DialogHeader>
+          <SortRaceSetup
+            code={code}
+            hostKey={hostKey}
+            onOpened={async () => {
+              setRaceOpen(false);
+              setPinned(null);
+              await poll.refresh();
+            }}
+          />
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={inviteOpen} onOpenChange={setInviteOpen}>
         <DialogContent className="sm:max-w-md">
@@ -602,6 +650,7 @@ function Feed({
 function Presenter({
   prompt,
   count,
+  countLabel = "responses",
   view,
   setView,
   onClose,
@@ -610,9 +659,11 @@ function Presenter({
   legend,
   analysis,
   responses,
+  sortRace,
 }: {
   prompt: string;
   count: number;
+  countLabel?: string;
   view: View;
   setView: (view: View) => void;
   onClose: () => void;
@@ -621,8 +672,10 @@ function Presenter({
   legend: { id: string; label: string }[];
   analysis: HostSnapshot["analyses"][number] | null;
   responses: HostResponse[];
+  sortRace: HostSnapshot["rounds"][number]["sortRace"];
 }) {
   const [picked, setPicked] = useState<string | null>(null);
+  const racing = Boolean(sortRace);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -632,6 +685,7 @@ function Presenter({
         else onClose();
         return;
       }
+      if (racing) return;
       if (event.key === "c" || event.key === "C") {
         setPicked(null);
         setView("cloud");
@@ -647,45 +701,80 @@ function Presenter({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose, picked, setView]);
+  }, [onClose, picked, racing, setView]);
 
   return (
     <div className="fixed inset-0 z-40 flex flex-col bg-[#16130f] px-6 py-5 text-[#f3ecdf] sm:px-10">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="max-w-4xl">
-          <p className="text-sm text-[#d7cbb8]">{count} responses</p>
+          <p className="text-sm text-[#d7cbb8]">
+            {count} {countLabel}
+          </p>
           <h2 className="mt-1 font-serif text-3xl leading-tight sm:text-5xl">{prompt}</h2>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {(
-            [
-              ["cloud", "Cloud"],
-              ["themes", "Themes"],
-              ["tensions", "Tensions"],
-            ] as const
-          ).map(([id, label]) => (
-            <Button
-              key={id}
-              variant={view === id ? "secondary" : "outline"}
-              className={view === id ? "" : "border-[#5c5348] bg-transparent text-[#f3ecdf] hover:bg-white/10"}
-              onClick={() => {
-                setPicked(null);
-                setView(id);
-              }}
-            >
-              {label}
-            </Button>
-          ))}
+          {!racing
+            ? (
+                [
+                  ["cloud", "Cloud"],
+                  ["themes", "Themes"],
+                  ["tensions", "Tensions"],
+                ] as const
+              ).map(([id, label]) => (
+                <Button
+                  key={id}
+                  variant={view === id ? "secondary" : "outline"}
+                  className={view === id ? "" : "border-[#5c5348] bg-transparent text-[#f3ecdf] hover:bg-white/10"}
+                  onClick={() => {
+                    setPicked(null);
+                    setView(id);
+                  }}
+                >
+                  {label}
+                </Button>
+              ))
+            : null}
           <Button variant="outline" className="border-[#5c5348] bg-transparent text-[#f3ecdf] hover:bg-white/10" onClick={onClose}>
             Exit
           </Button>
         </div>
       </div>
       <p className="mt-2 hidden text-xs text-[#8a7d6d] sm:block">
-        Click a bubble · C cloud · T themes · S tensions · Esc {picked ? "closes the lines" : "exits"}
+        {racing
+          ? "Common errors only · names stay on the desk · Esc exits"
+          : `Click a bubble · C cloud · T themes · S tensions · Esc ${picked ? "closes the lines" : "exits"}`}
       </p>
-      <div className={`mt-4 min-h-0 flex-1 ${view === "cloud" ? "overflow-hidden" : "overflow-auto"}`}>
-        {view === "cloud" ? (
+      <div className={`mt-4 min-h-0 flex-1 ${view === "cloud" && !racing ? "overflow-hidden" : "overflow-auto"}`}>
+        {racing && sortRace ? (
+          <div className="space-y-6">
+            <p className="text-sm text-[#d7cbb8]">
+              {sortRace.results.hasAnswerKey ? "Where the class missed the key" : "Where the class split"}
+            </p>
+            {sortRace.results.commonErrors.length === 0 ? (
+              <p className="font-serif text-3xl text-[#d7cbb8]">Patterns appear after a few finishes.</p>
+            ) : (
+              <ul className="space-y-4">
+                {sortRace.results.commonErrors.slice(0, 6).map((item) => (
+                  <li key={item.itemId} className="rounded-2xl border border-[#3a332b] bg-[#211c17] p-5">
+                    <p className="font-serif text-2xl leading-snug">{item.text}</p>
+                    <p className="mt-2 text-sm text-[#d7cbb8]">
+                      {item.correctLabel ? `Key: ${item.correctLabel} · ` : ""}
+                      {Math.round(item.wrongRate * 100)}% off
+                    </p>
+                    <ul className="mt-3 flex flex-wrap gap-2 text-sm">
+                      {item.answers.map((answer) => (
+                        <li key={answer.labelId} className="rounded-full bg-white/10 px-3 py-1">
+                          {answer.label} · {answer.count}
+                        </li>
+                      ))}
+                    </ul>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        ) : null}
+        {!racing && view === "cloud" ? (
           <WordCloud
             concepts={concepts}
             themeIds={themeIds}
@@ -698,7 +787,7 @@ function Presenter({
             onPick={setPicked}
           />
         ) : null}
-        {view === "themes" ? (
+        {!racing && view === "themes" ? (
           <ThemeBoard
             overview={analysis?.overview ?? "Group the room from the desk to bring the threads up here."}
             themes={analysis?.themes ?? []}
@@ -706,7 +795,7 @@ function Presenter({
             tone="ink"
           />
         ) : null}
-        {view === "tensions" ? (
+        {!racing && view === "tensions" ? (
           <TensionBoard
             tensions={analysis?.tensions ?? []}
             themes={analysis?.themes ?? []}

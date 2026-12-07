@@ -6,11 +6,20 @@ import { ChorusError } from "@/lib/errors";
 import { groupLocally, liveConcepts } from "@/lib/group";
 import { groupWithModel, llmConfig } from "@/lib/llm";
 import { SAMPLE_LINES, SAMPLE_PROMPT, SAMPLE_TITLE, type SampleLine } from "@/lib/sample";
+import {
+  buildSortResults,
+  scoreRun,
+  shuffleOrder,
+  type SortRaceConfig,
+  type SortRun,
+} from "@/lib/sort-race";
 import type {
   Analysis,
   Concept,
   CreateRoomInput,
   HostSnapshot,
+  OpenSortRaceInput,
+  RoundKind,
   RoundStatus,
   StudentSnapshot,
 } from "@/lib/types";
@@ -33,7 +42,9 @@ type Round = {
   index: number;
   prompt: string;
   status: RoundStatus;
+  kind: RoundKind;
   createdAt: number;
+  sortRace: SortRaceConfig | null;
 };
 
 type Participant = {
@@ -61,6 +72,7 @@ type DB = {
   participants: Participant[];
   responses: ResponseRow[];
   analyses: Analysis[];
+  sortRuns: SortRun[];
 };
 
 type ReplayState = {
@@ -85,7 +97,22 @@ function dataFile() {
 }
 
 function emptyDb(): DB {
-  return { rooms: [], rounds: [], participants: [], responses: [], analyses: [] };
+  return { rooms: [], rounds: [], participants: [], responses: [], analyses: [], sortRuns: [] };
+}
+
+function normalizeDb(raw: DB): DB {
+  return {
+    rooms: raw.rooms ?? [],
+    rounds: (raw.rounds ?? []).map((round) => ({
+      ...round,
+      kind: round.kind ?? "discussion",
+      sortRace: round.sortRace ?? null,
+    })),
+    participants: raw.participants ?? [],
+    responses: raw.responses ?? [],
+    analyses: raw.analyses ?? [],
+    sortRuns: raw.sortRuns ?? [],
+  };
 }
 
 function writeDb(db: DB) {
@@ -105,7 +132,7 @@ function readDb(): DB {
     return db;
   }
   try {
-    return JSON.parse(fs.readFileSync(file, "utf8")) as DB;
+    return normalizeDb(JSON.parse(fs.readFileSync(file, "utf8")) as DB);
   } catch {
     throw new ChorusError("The discussion file on this server could not be read.", 500);
   }
@@ -256,7 +283,9 @@ function insertDemo(db: DB, mode: "full" | "shell") {
     index: 1,
     prompt: SAMPLE_PROMPT,
     status: "open",
+    kind: "discussion",
     createdAt: started,
+    sortRace: null,
   });
   if (mode === "shell") return;
   SAMPLE_LINES.forEach((line, index) => addScripted(db, line, started + (index + 1) * 20_000));
@@ -283,9 +312,81 @@ function removeDemo(db: DB) {
   );
   db.responses = db.responses.filter((response) => !roundIds.has(response.roundId));
   db.analyses = db.analyses.filter((analysis) => !roundIds.has(analysis.roundId));
+  db.sortRuns = db.sortRuns.filter((run) => !roundIds.has(run.roundId));
   db.rounds = db.rounds.filter((round) => round.roomId !== room.id);
   db.participants = db.participants.filter((participant) => participant.roomId !== room.id);
   db.rooms = db.rooms.filter((item) => item.id !== room.id);
+}
+
+function buildSortConfig(input: OpenSortRaceInput): SortRaceConfig {
+  const labels = input.labels
+    .map((name) => name.replace(/\s+/g, " ").trim())
+    .filter(Boolean)
+    .slice(0, 8);
+  if (labels.length < 2) throw new ChorusError("Add at least two labels for the race.", 400);
+  const uniqueLabels = [...new Set(labels.map((name) => name.toLowerCase()))];
+  if (uniqueLabels.length !== labels.length) {
+    throw new ChorusError("Each label needs a different name.", 400);
+  }
+  const labelRows = labels.map((name) => ({ id: rid("lab"), name }));
+  const byName = new Map(labelRows.map((label) => [label.name.toLowerCase(), label.id]));
+  const items = input.items
+    .map((item) => {
+      const text = item.text.replace(/\s+/g, " ").trim();
+      if (!text) return null;
+      const correct =
+        item.correctLabel == null || item.correctLabel === ""
+          ? null
+          : (byName.get(item.correctLabel.replace(/\s+/g, " ").trim().toLowerCase()) ?? null);
+      if (item.correctLabel && !correct) {
+        throw new ChorusError(`No label matches the answer key for “${text}”.`, 400);
+      }
+      return { id: rid("itm"), text: text.slice(0, 160), correctLabelId: correct };
+    })
+    .filter((item): item is NonNullable<typeof item> => Boolean(item))
+    .slice(0, 40);
+  if (items.length < 3) throw new ChorusError("Add at least three items to sort.", 400);
+  return { labels: labelRows, items, startedAt: null };
+}
+
+function hostSortRace(db: DB, round: Round) {
+  if (!round.sortRace) return null;
+  const runs = db.sortRuns.filter((run) => run.roundId === round.id);
+  const participants = db.participants
+    .filter((participant) => participant.roomId === round.roomId)
+    .map((participant) => publicParticipant(participant));
+  return {
+    labels: round.sortRace.labels,
+    items: round.sortRace.items,
+    startedAt: round.sortRace.startedAt,
+    itemOrder: round.sortRace.items.map((item) => item.id),
+    results: buildSortResults(round.sortRace, runs, participants),
+  };
+}
+
+function studentSortRace(db: DB, round: Round, participantId: string | null, seed: string) {
+  if (!round.sortRace) return null;
+  const run = participantId
+    ? db.sortRuns.find((item) => item.roundId === round.id && item.participantId === participantId)
+    : null;
+  const scored = run ? scoreRun(round.sortRace, run) : null;
+  return {
+    labels: round.sortRace.labels,
+    items: round.sortRace.items.map((item) => ({ id: item.id, text: item.text })),
+    startedAt: round.sortRace.startedAt,
+    itemOrder: shuffleOrder(
+      round.sortRace.items.map((item) => item.id),
+      seed,
+    ),
+    submitted: Boolean(run),
+    myResult: run
+      ? {
+          correct: scored?.correct ?? null,
+          total: scored?.total ?? round.sortRace.items.length,
+          durationMs: Math.max(0, run.finishedAt - run.startedAt),
+        }
+      : null,
+  };
 }
 
 function visibleItems(db: DB, roundId: string) {
@@ -313,15 +414,20 @@ function roundViews(db: DB, room: Room) {
     .sort((a, b) => a.index - b.index)
     .map((round) => {
       const analysis = db.analyses.find((item) => item.roundId === round.id) ?? null;
-      const cloud = conceptsFor(round.prompt, visibleItems(db, round.id), analysis);
+      const cloud =
+        round.kind === "sort_race"
+          ? { concepts: [], freshCount: 0 }
+          : conceptsFor(round.prompt, visibleItems(db, round.id), analysis);
       return {
         id: round.id,
         index: round.index,
         prompt: round.prompt,
         status: round.status,
+        kind: round.kind ?? "discussion",
         createdAt: round.createdAt,
         concepts: cloud.concepts,
         freshCount: cloud.freshCount,
+        sortRace: round.kind === "sort_race" ? hostSortRace(db, round) : null,
       };
     });
 }
@@ -348,9 +454,18 @@ export function resetStoreForTests() {
 export function createRoom(input: CreateRoomInput) {
   const title = cleanLine(input.title, "The title", 80);
   const prompt = cleanLine(input.prompt, "The prompt", 280);
-  if (![1, 3, 8].includes(input.maxPerPerson)) {
+  const kind: RoundKind = input.kind === "sort_race" ? "sort_race" : "discussion";
+  if (kind === "discussion" && ![1, 3, 8].includes(input.maxPerPerson)) {
     throw new ChorusError("Responses per person must be 1, 3, or 8.", 400);
   }
+  const sortRace =
+    kind === "sort_race"
+      ? buildSortConfig({
+          prompt,
+          labels: input.sortRace?.labels ?? [],
+          items: input.sortRace?.items ?? [],
+        })
+      : null;
   return updateDb((db) => {
     const room: Room = {
       id: rid("room"),
@@ -360,7 +475,7 @@ export function createRoom(input: CreateRoomInput) {
       createdAt: Date.now(),
       isDemo: false,
       showCloudToStudents: input.showCloudToStudents,
-      maxPerPerson: input.maxPerPerson,
+      maxPerPerson: kind === "sort_race" ? 1 : input.maxPerPerson,
       askForNames: input.askForNames,
     };
     db.rooms.push(room);
@@ -370,9 +485,11 @@ export function createRoom(input: CreateRoomInput) {
       index: 1,
       prompt,
       status: "open",
+      kind,
       createdAt: Date.now(),
+      sortRace,
     });
-    return { code: room.code, hostKey: room.hostKey, title: room.title };
+    return { code: room.code, hostKey: room.hostKey, title: room.title, kind };
   });
 }
 
@@ -403,6 +520,9 @@ export function submitResponse(code: string, token: string, text: string) {
     const room = mustRoom(db, code);
     const participant = mustParticipant(db, room, token);
     const round = latestRound(db, room);
+    if (round.kind === "sort_race") {
+      throw new ChorusError("This round is a sort race. Assign the cards instead.", 400);
+    }
     if (round.status !== "open") throw new ChorusError("This round is closed.", 409);
     const sent = db.responses.filter(
       (response) => response.roundId === round.id && response.participantId === participant.id,
@@ -473,10 +593,106 @@ export function openRound(code: string, hostKey: string, prompt: string) {
       index,
       prompt: clean,
       status: "open",
+      kind: "discussion",
       createdAt: Date.now(),
+      sortRace: null,
     };
     db.rounds.push(round);
-    return { id: round.id, index: round.index, prompt: round.prompt };
+    return { id: round.id, index: round.index, prompt: round.prompt, kind: round.kind };
+  });
+}
+
+export function openSortRace(code: string, hostKey: string, input: OpenSortRaceInput) {
+  const prompt = cleanLine(input.prompt, "The prompt", 280);
+  const sortRace = buildSortConfig({ ...input, prompt });
+  return updateDb((db) => {
+    const room = mustHost(db, code, hostKey);
+    for (const round of db.rounds) {
+      if (round.roomId === room.id && round.status === "open") round.status = "locked";
+    }
+    const index =
+      db.rounds
+        .filter((round) => round.roomId === room.id)
+        .reduce((max, round) => Math.max(max, round.index), 0) + 1;
+    const round: Round = {
+      id: rid("round"),
+      roomId: room.id,
+      index,
+      prompt,
+      status: "open",
+      kind: "sort_race",
+      createdAt: Date.now(),
+      sortRace,
+    };
+    db.rounds.push(round);
+    return { id: round.id, index: round.index, prompt: round.prompt, kind: round.kind };
+  });
+}
+
+export function startSortRace(code: string, hostKey: string) {
+  return updateDb((db) => {
+    const room = mustHost(db, code, hostKey);
+    const round = latestRound(db, room);
+    if (round.kind !== "sort_race" || !round.sortRace) {
+      throw new ChorusError("This round is not a sort race.", 400);
+    }
+    if (round.status !== "open") throw new ChorusError("This round is closed.", 409);
+    if (!round.sortRace.startedAt) round.sortRace.startedAt = Date.now();
+    return { startedAt: round.sortRace.startedAt };
+  });
+}
+
+export function submitSortRace(
+  code: string,
+  token: string,
+  payload: { startedAt: number; assignments: { itemId: string; labelId: string }[] },
+) {
+  return updateDb((db) => {
+    const room = mustRoom(db, code);
+    const participant = mustParticipant(db, room, token);
+    const round = latestRound(db, room);
+    if (round.kind !== "sort_race" || !round.sortRace) {
+      throw new ChorusError("This round is not a sort race.", 400);
+    }
+    if (round.status !== "open") throw new ChorusError("This round is closed.", 409);
+    if (!round.sortRace.startedAt) {
+      throw new ChorusError("Wait for the teacher to start the race.", 409);
+    }
+    if (db.sortRuns.some((run) => run.roundId === round.id && run.participantId === participant.id)) {
+      throw new ChorusError("You already finished this race.", 409);
+    }
+    const labelIds = new Set(round.sortRace.labels.map((label) => label.id));
+    const itemIds = new Set(round.sortRace.items.map((item) => item.id));
+    const seen = new Set<string>();
+    const assignments = [];
+    for (const entry of payload.assignments) {
+      if (!itemIds.has(entry.itemId) || !labelIds.has(entry.labelId) || seen.has(entry.itemId)) continue;
+      seen.add(entry.itemId);
+      assignments.push({ itemId: entry.itemId, labelId: entry.labelId });
+    }
+    if (assignments.length !== round.sortRace.items.length) {
+      throw new ChorusError("Sort every card before finishing.", 400);
+    }
+    const startedAt = Math.min(
+      Math.max(Number(payload.startedAt) || round.sortRace.startedAt, round.sortRace.startedAt),
+      Date.now(),
+    );
+    const finishedAt = Date.now();
+    const run: SortRun = {
+      id: rid("run"),
+      roundId: round.id,
+      participantId: participant.id,
+      startedAt,
+      finishedAt,
+      assignments,
+    };
+    db.sortRuns.push(run);
+    const scored = scoreRun(round.sortRace, run);
+    return {
+      correct: scored.correct,
+      total: scored.total,
+      durationMs: Math.max(0, finishedAt - startedAt),
+    };
   });
 }
 
@@ -491,6 +707,7 @@ export function deleteRoom(code: string, hostKey: string) {
     );
     db.responses = db.responses.filter((response) => !roundIds.has(response.roundId));
     db.analyses = db.analyses.filter((analysis) => !roundIds.has(analysis.roundId));
+    db.sortRuns = db.sortRuns.filter((run) => !roundIds.has(run.roundId));
     db.rounds = db.rounds.filter((round) => round.roomId !== room.id);
     db.participants = db.participants.filter((participant) => participant.roomId !== room.id);
     db.rooms = db.rooms.filter((item) => item.id !== room.id);
@@ -507,8 +724,11 @@ export function studentView(code: string, token: string | null): StudentSnapshot
     : [];
   const analysis = db.analyses.find((item) => item.roundId === round.id) ?? null;
   const visible = visibleItems(db, round.id);
-  const cloud = conceptsFor(round.prompt, visible, analysis);
-  const show = room.showCloudToStudents && participant !== null;
+  const cloud =
+    round.kind === "sort_race"
+      ? { concepts: [] as Concept[], freshCount: 0 }
+      : conceptsFor(round.prompt, visible, analysis);
+  const show = room.showCloudToStudents && participant !== null && round.kind !== "sort_race";
   return {
     room: {
       code: room.code,
@@ -522,6 +742,7 @@ export function studentView(code: string, token: string | null): StudentSnapshot
       index: round.index,
       prompt: round.prompt,
       status: round.status,
+      kind: round.kind ?? "discussion",
     },
     joined: participant !== null,
     me: participant ? publicParticipant(participant) : null,
@@ -535,7 +756,10 @@ export function studentView(code: string, token: string | null): StudentSnapshot
         text: response.text,
       };
     }),
-    responseCount: visible.length,
+    responseCount:
+      round.kind === "sort_race"
+        ? db.sortRuns.filter((run) => run.roundId === round.id).length
+        : visible.length,
     concepts: show ? cloud.concepts : null,
     legend:
       show && analysis
@@ -543,6 +767,15 @@ export function studentView(code: string, token: string | null): StudentSnapshot
             ...analysis.themes.map((theme) => ({ id: theme.id, label: theme.label })),
             ...(cloud.freshCount > 0 ? [{ id: "fresh", label: "Since the grouping" }] : []),
           ]
+        : null,
+    sortRace:
+      round.kind === "sort_race"
+        ? studentSortRace(
+            db,
+            round,
+            participant?.id ?? null,
+            participant?.id ?? room.code,
+          )
         : null,
   };
 }
@@ -597,6 +830,9 @@ export async function analyzeRound(code: string, hostKey: string, roundId?: stri
     ? db.rounds.find((item) => item.id === roundId && item.roomId === room.id)
     : latestRound(db, room);
   if (!round) throw new ChorusError("That round is not in this room.", 404);
+  if (round.kind === "sort_race") {
+    throw new ChorusError("Sort races do not use AI grouping. Read the standings and common errors.", 400);
+  }
   const items = visibleItems(db, round.id);
   if (items.length < 2) {
     throw new ChorusError("Wait for at least two visible responses before grouping.", 400);

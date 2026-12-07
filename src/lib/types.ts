@@ -1,5 +1,50 @@
 export type RoundStatus = "open" | "locked";
+export type RoundKind = "discussion" | "sort_race";
 export type AnalysisSource = "llm" | "local";
+
+export type SortLabelView = { id: string; name: string };
+export type SortItemView = { id: string; text: string; correctLabelId?: string | null };
+export type SortRacePublic = {
+  labels: SortLabelView[];
+  items: SortItemView[];
+  startedAt: number | null;
+  itemOrder: string[];
+};
+export type SortStandingView = {
+  participantId: string;
+  label: string;
+  sharedName: boolean;
+  correct: number | null;
+  total: number;
+  durationMs: number;
+  finishedAt: number;
+};
+export type SortItemErrorView = {
+  itemId: string;
+  text: string;
+  correctLabelId: string | null;
+  correctLabel: string | null;
+  answers: { labelId: string; label: string; count: number }[];
+  wrongCount: number;
+  total: number;
+  wrongRate: number;
+};
+export type SortRaceHost = SortRacePublic & {
+  results: {
+    hasAnswerKey: boolean;
+    finished: number;
+    standing: SortStandingView[];
+    commonErrors: SortItemErrorView[];
+  };
+};
+export type SortRaceStudent = SortRacePublic & {
+  submitted: boolean;
+  myResult: {
+    correct: number | null;
+    total: number;
+    durationMs: number;
+  } | null;
+};
 
 export type Concept = {
   text: string;
@@ -49,9 +94,11 @@ export type RoundView = {
   index: number;
   prompt: string;
   status: RoundStatus;
+  kind: RoundKind;
   createdAt: number;
   concepts: Concept[];
   freshCount: number;
+  sortRace: SortRaceHost | null;
 };
 
 export type HostResponse = {
@@ -94,6 +141,7 @@ export type StudentSnapshot = {
     index: number;
     prompt: string;
     status: RoundStatus;
+    kind: RoundKind;
   } | null;
   joined: boolean;
   me: { id: string; label: string; sharedName: boolean } | null;
@@ -107,6 +155,7 @@ export type StudentSnapshot = {
   responseCount: number;
   concepts: Concept[] | null;
   legend: { id: string; label: string }[] | null;
+  sortRace: SortRaceStudent | null;
 };
 
 export type CreateRoomInput = {
@@ -115,4 +164,15 @@ export type CreateRoomInput = {
   showCloudToStudents: boolean;
   askForNames: boolean;
   maxPerPerson: number;
+  kind?: RoundKind;
+  sortRace?: {
+    labels: string[];
+    items: { text: string; correctLabel?: string | null }[];
+  };
+};
+
+export type OpenSortRaceInput = {
+  prompt: string;
+  labels: string[];
+  items: { text: string; correctLabel?: string | null }[];
 };

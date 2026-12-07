@@ -48,7 +48,19 @@ Change to:
 3. Store **one Analysis per (roundId, lensId)** so switching lenses is instant if already computed
 4. Desk / Present UI: `[Lens: Themes ▾]` next to **Group the room**
 
-## MVP lenses (integrate first)
+## Sort Race (shipped as a round kind)
+
+Separate from AI lenses, but it belongs in the same product:
+
+- Teacher **imports pre-set cards** and **provides labels**
+- Optional answer key (`card :: label`)
+- Students **race** to classify every card
+- Desk shows **standings** (accuracy, then time) and **common errors**
+- Present shows common errors **without names**
+
+Create from the home page (**Sort race**) or from the desk (**Start a sort race**). API: `POST /api/rooms/:code/sort-race` with `open` / `start` / `submit`.
+
+## MVP lenses (integrate next)
 
 1. **Themes** — already default
 2. **Custom buckets** — teacher types 2–5 labels; covers most subject needs without hardcoding

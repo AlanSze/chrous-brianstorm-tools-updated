@@ -13,6 +13,7 @@ import {
   hostView,
   joinRoom,
   openRound,
+  openSortRace,
   pumpReplay,
   resetStoreForTests,
   restoreDemo,
@@ -20,10 +21,13 @@ import {
   setLatestLocked,
   setResponseHidden,
   startReplay,
+  startSortRace,
   studentView,
   submitResponse,
+  submitSortRace,
 } from "@/lib/store";
 import { detailForConcept } from "@/lib/concept-detail";
+import { buildSortResults, parseAnswerKey, parseItemLines, parseLabelLines } from "@/lib/sort-race";
 import { layoutCloud } from "@/lib/wordcloud";
 
 beforeEach(() => {
@@ -331,5 +335,144 @@ describe("room flow", () => {
     expect(analysis.source).toBe("local");
     expect(analysis.warning).toMatch(/wording on this machine/);
     expect(analysis.themes.flatMap((theme) => theme.responseIds)).toHaveLength(2);
+  });
+});
+
+describe("sort race", () => {
+  it("parses imports and ranks common errors", () => {
+    const labels = parseLabelLines("Accurate\nMisconception");
+    const items = parseItemLines("Invented citation\nCheck the source");
+    const key = parseAnswerKey(
+      "Invented citation :: Misconception\nCheck the source :: Accurate",
+      labels,
+    );
+    expect(key.get("invented citation")).toBe("Misconception");
+    const results = buildSortResults(
+      {
+        labels: [
+          { id: "l1", name: "Accurate" },
+          { id: "l2", name: "Misconception" },
+        ],
+        items: [
+          { id: "i1", text: "Invented citation", correctLabelId: "l2" },
+          { id: "i2", text: "Check the source", correctLabelId: "l1" },
+        ],
+        startedAt: 1,
+      },
+      [
+        {
+          id: "run1",
+          roundId: "r",
+          participantId: "p1",
+          startedAt: 1,
+          finishedAt: 5_000,
+          assignments: [
+            { itemId: "i1", labelId: "l1" },
+            { itemId: "i2", labelId: "l1" },
+          ],
+        },
+        {
+          id: "run2",
+          roundId: "r",
+          participantId: "p2",
+          startedAt: 1,
+          finishedAt: 4_000,
+          assignments: [
+            { itemId: "i1", labelId: "l1" },
+            { itemId: "i2", labelId: "l1" },
+          ],
+        },
+      ],
+      [
+        { id: "p1", label: "Maya", sharedName: true },
+        { id: "p2", label: "Jon", sharedName: true },
+      ],
+    );
+    expect(items).toHaveLength(2);
+    expect(results.standing[0]?.participantId).toBe("p2");
+    expect(results.commonErrors[0]?.itemId).toBe("i1");
+    expect(results.commonErrors[0]?.wrongRate).toBe(1);
+  });
+
+  it("lets students race and shows common errors on the desk", () => {
+    const room = createRoom({
+      title: "Literacy race",
+      prompt: "Sort each claim.",
+      showCloudToStudents: false,
+      askForNames: true,
+      maxPerPerson: 1,
+      kind: "sort_race",
+      sortRace: {
+        labels: ["Accurate", "Misconception"],
+        items: [
+          { text: "Models can invent sources", correctLabel: "Misconception" },
+          { text: "Check a claim against a trusted source", correctLabel: "Accurate" },
+          { text: "The model feels what you feel", correctLabel: "Misconception" },
+        ],
+      },
+    });
+    const host = hostView(room.code, room.hostKey);
+    expect(host.rounds[0]?.kind).toBe("sort_race");
+    expect(host.rounds[0]?.sortRace?.startedAt).toBeNull();
+
+    const maya = joinRoom(room.code, "Maya");
+    const before = studentView(room.code, maya.token);
+    expect(before.sortRace?.submitted).toBe(false);
+    expect(before.sortRace?.items[0]).not.toHaveProperty("correctLabelId");
+    expect(() =>
+      submitSortRace(room.code, maya.token, {
+        startedAt: Date.now(),
+        assignments: before.sortRace!.items.map((item, index) => ({
+          itemId: item.id,
+          labelId: before.sortRace!.labels[index % 2]!.id,
+        })),
+      }),
+    ).toThrow(/start the race/);
+
+    startSortRace(room.code, room.hostKey);
+    const live = studentView(room.code, maya.token);
+    const labels = live.sortRace!.labels;
+    const accurate = labels.find((label) => label.name === "Accurate")!.id;
+    const wrong = labels.find((label) => label.name === "Misconception")!.id;
+    const byText = new Map(live.sortRace!.items.map((item) => [item.text, item.id]));
+    submitSortRace(room.code, maya.token, {
+      startedAt: Date.now() - 3_000,
+      assignments: [
+        { itemId: byText.get("Models can invent sources")!, labelId: accurate },
+        { itemId: byText.get("Check a claim against a trusted source")!, labelId: accurate },
+        { itemId: byText.get("The model feels what you feel")!, labelId: wrong },
+      ],
+    });
+
+    const jon = joinRoom(room.code, "Jon");
+    const jonView = studentView(room.code, jon.token);
+    const jonItems = new Map(jonView.sortRace!.items.map((item) => [item.text, item.id]));
+    submitSortRace(room.code, jon.token, {
+      startedAt: Date.now() - 2_000,
+      assignments: [
+        { itemId: jonItems.get("Models can invent sources")!, labelId: accurate },
+        { itemId: jonItems.get("Check a claim against a trusted source")!, labelId: accurate },
+        { itemId: jonItems.get("The model feels what you feel")!, labelId: wrong },
+      ],
+    });
+
+    const after = hostView(room.code, room.hostKey);
+    expect(after.rounds[0]?.sortRace?.results.finished).toBe(2);
+    expect(after.rounds[0]?.sortRace?.results.standing[0]?.label).toMatch(/Jon|Maya/);
+    expect(after.rounds[0]?.sortRace?.results.commonErrors.some((item) => /invent sources/i.test(item.text))).toBe(
+      true,
+    );
+
+    openSortRace(room.code, room.hostKey, {
+      prompt: "Second heat",
+      labels: ["Fact", "Opinion"],
+      items: [
+        { text: "Water boils at 100C at sea level", correctLabel: "Fact" },
+        { text: "This lab is fun", correctLabel: "Opinion" },
+        { text: "Ice melts above 0C", correctLabel: "Fact" },
+      ],
+    });
+    expect(hostView(room.code, room.hostKey).rounds).toHaveLength(2);
+    expect(hostView(room.code, room.hostKey).rounds[1]?.kind).toBe("sort_race");
   });
 });

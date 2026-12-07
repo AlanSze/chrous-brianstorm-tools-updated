@@ -17,7 +17,8 @@ Open [http://127.0.0.1:43123](http://127.0.0.1:43123).
 
 - **Open the sample** loads a synthetic seminar, “How we use AI here,” with 32 student responses already grouped.
 - **Watch the sample fill in** on the teacher desk clears that room and plays the responses back in, one at a time.
-- **Host a discussion** opens a real room. The host key stays in this browser.
+- **Host a room** opens a discussion or a **Sort race** (import cards + labels; students compete; common errors on the desk).
+- On an open desk, **Start a sort race** opens a race as the next round.
 - Students join at `/join/CODE`.
 
 ```bash

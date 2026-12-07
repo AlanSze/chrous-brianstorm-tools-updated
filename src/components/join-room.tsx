@@ -5,6 +5,7 @@ import { Brand } from "@/components/brand";
 import { api } from "@/components/api";
 import { useHydrated, useStoredValue } from "@/components/stored";
 import { usePoll } from "@/components/use-poll";
+import { SortRaceStudent } from "@/components/sort-race-student";
 import { WordCloud } from "@/components/word-cloud";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -118,7 +119,9 @@ export function JoinRoom({ code }: { code: string }) {
         </p>
         <h1 className="mt-3 font-serif text-4xl leading-tight sm:text-5xl">{round?.prompt}</h1>
         <p className="mt-3 text-sm text-[#5c5348]" aria-live="polite">
-          {data.responseCount} {data.responseCount === 1 ? "response" : "responses"} in the room
+          {round?.kind === "sort_race"
+            ? `${data.responseCount} ${data.responseCount === 1 ? "finish" : "finishes"}`
+            : `${data.responseCount} ${data.responseCount === 1 ? "response" : "responses"} in the room`}
         </p>
       </div>
 
@@ -138,6 +141,15 @@ export function JoinRoom({ code }: { code: string }) {
             {data.room.askForNames && name.trim() ? `Join as ${name.trim()}` : "Join unnamed"}
           </Button>
         </form>
+      ) : round?.kind === "sort_race" && data.sortRace && token ? (
+        <SortRaceStudent
+          key={`${data.sortRace.startedAt ?? "wait"}-${data.sortRace.items.map((item) => item.id).join("|")}`}
+          code={code}
+          token={token}
+          race={data.sortRace}
+          locked={closed}
+          onDone={() => poll.refresh()}
+        />
       ) : (
         <form className="space-y-3" onSubmit={send}>
           <Label htmlFor="response" className="text-base">
@@ -168,7 +180,7 @@ export function JoinRoom({ code }: { code: string }) {
         </form>
       )}
 
-      {mineNow.length > 0 ? (
+      {round?.kind !== "sort_race" && mineNow.length > 0 ? (
         <section>
           <h2 className="font-serif text-2xl">You sent</h2>
           <ul className="mt-3 space-y-3">
