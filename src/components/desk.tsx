@@ -547,11 +547,12 @@ export function Desk({ code }: { code: string }) {
               Restore the full sample
             </Button>
           </>
-        ) : (
+        ) : null}
+        {data.room.code !== "DEMO" ? (
           <Button variant="destructive" onClick={() => setDeleteOpen(true)}>
             Delete this room
           </Button>
-        )}
+        ) : null}
       </footer>
 
       {present ? (
