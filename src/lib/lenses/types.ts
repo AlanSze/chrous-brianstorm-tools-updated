@@ -1,11 +1,9 @@
+import type { LensCategoryId } from "@/lib/lenses/categories";
+
 export type LensLayout = "clusters" | "buckets" | "relations";
 
-export type LensId =
-  | "themes"
-  | "custom_buckets"
-  | "misconceptions"
-  | "questions_answers"
-  | "consensus_outliers";
+/** Any registered lens or template id. */
+export type LensId = string;
 
 export type AnalysisPair = {
   id: string;
@@ -19,8 +17,13 @@ export type LensDefinition = {
   label: string;
   short: string;
   layout: LensLayout;
+  category: LensCategoryId;
+  /** Shown as chips on the desk without opening the library. */
+  pinned?: boolean;
   /** Fixed column names; Custom buckets supplies these at runtime. */
   fixedBuckets?: string[];
   needsCustomBuckets?: boolean;
+  /** For relation boards: labels for the two sides. */
+  pairLabels?: { left: string; right: string };
   system: string;
 };

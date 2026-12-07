@@ -8,23 +8,29 @@ export function PairBoard({
   themes,
   responses,
   tone,
+  leftLabel = "Question",
+  rightLabel = "Answer",
 }: {
   overview: string;
   pairs: AnalysisPair[];
   themes: Theme[];
   responses: HostResponse[];
   tone: "paper" | "ink";
+  leftLabel?: string;
+  rightLabel?: string;
 }) {
   const byId = new Map(responses.map((response) => [response.id, response]));
   const ink = tone === "ink";
   const unanswered =
-    themes.find((theme) => /unanswered/i.test(theme.label))?.responseIds.map((id) => byId.get(id)).filter(Boolean) ??
-    [];
+    themes
+      .find((theme) => /unanswered|unmatched/i.test(theme.label))
+      ?.responseIds.map((id) => byId.get(id))
+      .filter(Boolean) ?? [];
 
   if (pairs.length === 0 && unanswered.length === 0 && themes.length === 0) {
     return (
       <p className={`font-serif text-2xl ${ink ? "text-[#d7cbb8]" : "text-[#5c5348]"}`}>
-        Group with Questions ↔ answers to match the room.
+        Group with a pairing lens to match the room.
       </p>
     );
   }
@@ -38,7 +44,7 @@ export function PairBoard({
       {unanswered.length > 0 ? (
         <section className="space-y-3">
           <h3 className={`font-serif text-2xl ${ink ? "text-[#f3ecdf]" : "text-[#1e1a16]"}`}>
-            Unanswered questions
+            Unmatched {leftLabel.toLowerCase()}s
           </h3>
           <ul className="space-y-2">
             {unanswered.map((quote) =>
@@ -46,7 +52,9 @@ export function PairBoard({
                 <li
                   key={quote.id}
                   className={`rounded-2xl border px-4 py-3 font-serif text-lg leading-snug ${
-                    ink ? "border-[#5c3b2a] bg-[#2a1c16] text-[#f3ecdf]" : "border-[#e2b89a] bg-[#fff4ec] text-[#1e1a16]"
+                    ink
+                      ? "border-[#5c3b2a] bg-[#2a1c16] text-[#f3ecdf]"
+                      : "border-[#e2b89a] bg-[#fff4ec] text-[#1e1a16]"
                   }`}
                 >
                   “{quote.text}”
@@ -64,10 +72,10 @@ export function PairBoard({
         ) : (
           <ul className="space-y-3">
             {pairs.map((pair) => {
-              const questions = pair.questionIds
+              const left = pair.questionIds
                 .map((id) => byId.get(id))
                 .filter((response): response is HostResponse => Boolean(response));
-              const answers = pair.answerIds
+              const right = pair.answerIds
                 .map((id) => byId.get(id))
                 .filter((response): response is HostResponse => Boolean(response));
               return (
@@ -79,11 +87,14 @@ export function PairBoard({
                 >
                   <div>
                     <p className={`text-xs tracking-wide uppercase ${ink ? "text-[#d7cbb8]" : "text-[#b8612d]"}`}>
-                      Question
+                      {leftLabel}
                     </p>
                     <ul className="mt-2 space-y-2">
-                      {questions.map((quote) => (
-                        <li key={quote.id} className={`font-serif text-lg leading-snug ${ink ? "text-[#f3ecdf]" : "text-[#1e1a16]"}`}>
+                      {left.map((quote) => (
+                        <li
+                          key={quote.id}
+                          className={`font-serif text-lg leading-snug ${ink ? "text-[#f3ecdf]" : "text-[#1e1a16]"}`}
+                        >
                           “{quote.text}”
                         </li>
                       ))}
@@ -91,11 +102,14 @@ export function PairBoard({
                   </div>
                   <div>
                     <p className={`text-xs tracking-wide uppercase ${ink ? "text-[#d7cbb8]" : "text-[#b8612d]"}`}>
-                      Answer
+                      {rightLabel}
                     </p>
                     <ul className="mt-2 space-y-2">
-                      {answers.map((quote) => (
-                        <li key={quote.id} className={`font-serif text-lg leading-snug ${ink ? "text-[#f3ecdf]" : "text-[#1e1a16]"}`}>
+                      {right.map((quote) => (
+                        <li
+                          key={quote.id}
+                          className={`font-serif text-lg leading-snug ${ink ? "text-[#f3ecdf]" : "text-[#1e1a16]"}`}
+                        >
                           “{quote.text}”
                         </li>
                       ))}

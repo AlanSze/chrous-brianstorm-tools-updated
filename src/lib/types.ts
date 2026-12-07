@@ -147,9 +147,13 @@ export type HostSnapshot = {
     label: string;
     short: string;
     layout: LensLayout;
+    category: string;
+    pinned: boolean;
     needsCustomBuckets: boolean;
     fixedBuckets: string[] | null;
+    pairLabels: { left: string; right: string } | null;
   }[];
+  lensCategories: { id: string; label: string; short: string; count: number }[];
   llm: { configured: boolean; model: string | null };
   replay: { running: boolean; cursor: number; total: number } | null;
 };

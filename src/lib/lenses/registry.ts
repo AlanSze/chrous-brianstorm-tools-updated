@@ -1,3 +1,5 @@
+import { LENS_CATEGORIES, type LensCategoryId } from "@/lib/lenses/categories";
+import { LENS_TEMPLATES } from "@/lib/lenses/templates";
 import type { LensDefinition, LensId } from "@/lib/lenses/types";
 
 const SHARED_RULES = `Return only JSON, no markdown.
@@ -7,11 +9,13 @@ Summaries are one or two concrete sentences, without praising the students.
 Follow-up prompts are open questions that would deepen the next round. No yes/no questions.
 Concepts are the ideas a word cloud should show. Merge paraphrases. Weight is 1 to 10.`;
 
-export const LENSES: LensDefinition[] = [
+const CORE_LENSES: LensDefinition[] = [
   {
     id: "themes",
     label: "Themes",
     short: "Cluster by meaning",
+    category: "core",
+    pinned: true,
     layout: "clusters",
     system: `You group short student discussion responses for a teacher in the room.
 Group by meaning, not by shared wording.
@@ -25,6 +29,8 @@ ${SHARED_RULES}`,
     id: "custom_buckets",
     label: "Custom buckets",
     short: "Sort into your labels",
+    category: "core",
+    pinned: true,
     layout: "buckets",
     needsCustomBuckets: true,
     system: `You sort short student responses into the teacher's buckets.
@@ -39,6 +45,8 @@ ${SHARED_RULES}`,
     id: "misconceptions",
     label: "Misconception radar",
     short: "Accurate / Partial / Misconception",
+    category: "core",
+    pinned: true,
     layout: "buckets",
     fixedBuckets: ["Accurate", "Partial", "Misconception", "Aside"],
     system: `You sort short student responses for a teacher checking understanding.
@@ -56,7 +64,10 @@ ${SHARED_RULES}`,
     id: "questions_answers",
     label: "Questions ↔ answers",
     short: "Match questions to replies",
+    category: "core",
+    pinned: true,
     layout: "relations",
+    pairLabels: { left: "Question", right: "Answer" },
     system: `You match student questions to student answers in a live discussion.
 Identify which responses are questions (or requests for clarity) and which are answers (or proposals).
 Return:
@@ -71,6 +82,8 @@ ${SHARED_RULES}`,
     id: "consensus_outliers",
     label: "Consensus vs outliers",
     short: "Shared ground and lone voices",
+    category: "core",
+    pinned: true,
     layout: "clusters",
     system: `You group short student discussion responses for a teacher who wants the shared ground and the outliers.
 Create themes that clearly separate:
@@ -83,12 +96,16 @@ ${SHARED_RULES}`,
   },
 ];
 
+export const LENSES: LensDefinition[] = [...CORE_LENSES, ...LENS_TEMPLATES];
+
+const byId = new Map(LENSES.map((lens) => [lens.id, lens]));
+
 export function lensById(id: string | null | undefined): LensDefinition {
-  return LENSES.find((lens) => lens.id === id) ?? LENSES[0]!;
+  return (id ? byId.get(id) : undefined) ?? CORE_LENSES[0]!;
 }
 
 export function isLensId(value: unknown): value is LensId {
-  return typeof value === "string" && LENSES.some((lens) => lens.id === value);
+  return typeof value === "string" && byId.has(value);
 }
 
 export function publicLenses() {
@@ -97,7 +114,23 @@ export function publicLenses() {
     label: lens.label,
     short: lens.short,
     layout: lens.layout,
+    category: lens.category,
+    pinned: Boolean(lens.pinned),
     needsCustomBuckets: Boolean(lens.needsCustomBuckets),
     fixedBuckets: lens.fixedBuckets ?? null,
+    pairLabels: lens.pairLabels ?? null,
   }));
+}
+
+export function publicCategories() {
+  return LENS_CATEGORIES.map((category) => ({
+    id: category.id,
+    label: category.label,
+    short: category.short,
+    count: LENSES.filter((lens) => lens.category === category.id).length,
+  }));
+}
+
+export function lensesInCategory(category: LensCategoryId) {
+  return LENSES.filter((lens) => lens.category === category);
 }

@@ -24,6 +24,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -56,6 +57,9 @@ export function Desk({ code }: { code: string }) {
   const [view, setView] = useState<View>("cloud");
   const [lensId, setLensId] = useState<LensId>("themes");
   const [bucketDraft, setBucketDraft] = useState("Accurate\nPartial\nMisconception\nAside");
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const [libraryCategory, setLibraryCategory] = useState<string>("synthesize");
+  const [libraryQuery, setLibraryQuery] = useState("");
   const [present, setPresent] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
   const [raceOpen, setRaceOpen] = useState(false);
@@ -225,24 +229,35 @@ export function Desk({ code }: { code: string }) {
 
       {!isRace ? (
         <div className="flex flex-wrap gap-2">
-          {data.lenses.map((item) => (
-            <Button
-              key={item.id}
-              variant={item.id === lens.id ? "default" : "outline"}
-              size="sm"
-              onClick={() => {
-                setLensId(item.id);
-                if (item.fixedBuckets?.length) setBucketDraft(item.fixedBuckets.join("\n"));
-                setView((current) => (current === "tensions" && item.layout !== "clusters" ? "board" : current));
-              }}
-            >
-              {item.label}
-            </Button>
-          ))}
+          {data.lenses
+            .filter((item) => item.pinned || item.id === lens.id)
+            .map((item) => (
+              <Button
+                key={item.id}
+                variant={item.id === lens.id ? "default" : "outline"}
+                size="sm"
+                onClick={() => {
+                  setLensId(item.id);
+                  if (item.fixedBuckets?.length) setBucketDraft(item.fixedBuckets.join("\n"));
+                  setView((current) =>
+                    current === "tensions" && item.layout !== "clusters" ? "board" : current,
+                  );
+                }}
+              >
+                {item.label}
+              </Button>
+            ))}
+          <Button variant="outline" size="sm" onClick={() => setLibraryOpen(true)}>
+            Browse library
+          </Button>
         </div>
       ) : null}
       {!isRace ? (
-        <p className="text-sm text-[#5c5348]">{lens.short}. Re-group to apply a different lens to the same responses.</p>
+        <p className="text-sm text-[#5c5348]">
+          {lens.short}
+          {lens.category !== "core" ? ` · ${data.lensCategories.find((item) => item.id === lens.category)?.label ?? lens.category}` : ""}
+          . Re-group to apply a different lens to the same responses.
+        </p>
       ) : null}
       {!isRace && lens.needsCustomBuckets ? (
         <div className="max-w-xl space-y-2 rounded-2xl border border-[#d9cdb8] bg-[#faf6ef] p-4">
@@ -415,6 +430,8 @@ export function Desk({ code }: { code: string }) {
                   themes={analysis?.themes ?? []}
                   responses={responses}
                   tone="paper"
+                  leftLabel={lens.pairLabels?.left ?? "Question"}
+                  rightLabel={lens.pairLabels?.right ?? "Answer"}
                 />
               ) : null}
               {view === "board" && lens.layout === "clusters" ? (
@@ -552,10 +569,84 @@ export function Desk({ code }: { code: string }) {
           analysis={analysis}
           boardLabel={boardLabel}
           layout={lens.layout}
+          pairLabels={lens.pairLabels}
           responses={responses.filter((item) => !item.hidden)}
           sortRace={round.sortRace}
         />
       ) : null}
+
+      <Dialog open={libraryOpen} onOpenChange={setLibraryOpen}>
+        <DialogContent className="max-h-[90vh] overflow-auto sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle className="font-serif text-2xl">Lens library</DialogTitle>
+            <DialogDescription>
+              Presets from the brainstorm, grouped for secondary school. Each one reuses the same layouts —
+              pick one, then group the room.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <Input
+              value={libraryQuery}
+              onChange={(event) => setLibraryQuery(event.target.value)}
+              placeholder="Search PEEL, SWOT, confidence…"
+              aria-label="Search lenses"
+            />
+            <div className="flex flex-wrap gap-2">
+              {data.lensCategories
+                .filter((category) => category.id !== "core")
+                .map((category) => (
+                  <Button
+                    key={category.id}
+                    size="sm"
+                    variant={libraryCategory === category.id ? "default" : "outline"}
+                    onClick={() => setLibraryCategory(category.id)}
+                  >
+                    {category.label}
+                    <span className="ml-2 text-xs opacity-70">{category.count}</span>
+                  </Button>
+                ))}
+            </div>
+            <ul className="space-y-2">
+              {data.lenses
+                .filter((item) => {
+                  if (item.category === "core") return false;
+                  if (libraryQuery.trim()) {
+                    const q = libraryQuery.trim().toLowerCase();
+                    return (
+                      item.label.toLowerCase().includes(q) ||
+                      item.short.toLowerCase().includes(q) ||
+                      item.category.toLowerCase().includes(q)
+                    );
+                  }
+                  return item.category === libraryCategory;
+                })
+                .map((item) => (
+                  <li key={item.id}>
+                    <button
+                      type="button"
+                      className={`flex w-full flex-col rounded-2xl border px-4 py-3 text-left transition ${
+                        item.id === lens.id
+                          ? "border-[#b8612d] bg-[#fff4ec]"
+                          : "border-[#d9cdb8] bg-[#faf6ef] hover:border-[#b8612d]/60"
+                      }`}
+                      onClick={() => {
+                        setLensId(item.id);
+                        if (item.fixedBuckets?.length) setBucketDraft(item.fixedBuckets.join("\n"));
+                        setView((current) =>
+                          current === "tensions" && item.layout !== "clusters" ? "board" : current,
+                        );
+                        setLibraryOpen(false);
+                      }}
+                    >
+                      <span className="font-serif text-xl">{item.label}</span>
+                      <span className="mt-1 text-sm text-[#5c5348]">{item.short}</span>
+                    </button>
+                  </li>
+                ))}
+            </ul>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={raceOpen} onOpenChange={setRaceOpen}>
         <DialogContent className="max-h-[90vh] overflow-auto sm:max-w-xl">
@@ -732,6 +823,7 @@ function Presenter({
   analysis,
   boardLabel,
   layout,
+  pairLabels,
   responses,
   sortRace,
 }: {
@@ -747,6 +839,7 @@ function Presenter({
   analysis: HostSnapshot["analyses"][number] | null;
   boardLabel: string;
   layout: HostSnapshot["lenses"][number]["layout"];
+  pairLabels: HostSnapshot["lenses"][number]["pairLabels"];
   responses: HostResponse[];
   sortRace: HostSnapshot["rounds"][number]["sortRace"];
 }) {
@@ -880,6 +973,8 @@ function Presenter({
             themes={analysis?.themes ?? []}
             responses={responses}
             tone="ink"
+            leftLabel={pairLabels?.left ?? "Question"}
+            rightLabel={pairLabels?.right ?? "Answer"}
           />
         ) : null}
         {!racing && view === "board" && layout === "clusters" ? (

@@ -68,9 +68,22 @@ Create from the home page (**Sort race**) or from the desk (**Start a sort race*
 4. **Questions ↔ answers** — `PairBoard`; unanswered questions on top
 5. **Consensus vs outliers** — clusters with outlier threads kept visible
 
-Desk: lens chips next to **Group the room**. Analyses are cached per `(roundId, lensId)`.
+Desk: pinned chips for the five core lenses, plus **Browse library** for the categorized preset catalog. Analyses are cached per `(roundId, lensId)`.
 
-Secondary pack after that: Mark scheme decoder, PEEL, confidence spectrum, impact×effort, bilingual bridge (LLM-only).
+### Lens library categories (presets)
+
+The ~80 brainstorm ideas are folded into searchable presets (not separate apps):
+
+| Category | Examples |
+| --- | --- |
+| Synthesize & brainstorm | SWOT, Impact×effort, Feasible vs moonshot, Missing piece, Parking lot |
+| Debate & critical thinking | Pro/con, Fact vs opinion, Nuance scale, Argument↔counter, Problem↔solution |
+| Exam prep & assessment | Mark scheme, Command words, Trap radar, Exit ticket tiers |
+| Subject toolkits | PEEL, CER, Lab H/O/C, Source reliability, Code bug clinic, Bilingual bridge |
+| Gamified & creative | Tier list, Vibe clusters, Teach a 10-year-old, Shark Tank |
+| Classroom pulse & SEL | Confidence, Room weather, Blockers vs actions, Pace check |
+
+Each preset is a prompt + optional buckets/pair labels on Clusters, Buckets, or Relations.
 
 ## Code touch points
 

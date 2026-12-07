@@ -230,17 +230,31 @@ export function groupLocallyWithLens(
   items: { id: string; text: string }[],
   bucketLabels: string[] | null,
 ): GroupDraft {
-  if (lens.id === "questions_answers") {
-    return pairQuestionsAnswers(prompt, items);
+  if (lens.layout === "relations") {
+    const draft = pairQuestionsAnswers(prompt, items);
+    const left = lens.pairLabels?.left ?? "Question";
+    const right = lens.pairLabels?.right ?? "Answer";
+    return {
+      ...draft,
+      overview: clip(
+        `${lens.label}: matched ${left.toLowerCase()} ↔ ${right.toLowerCase()} from wording on this machine.`,
+        400,
+      ),
+      followUps: draft.followUps.map((item) =>
+        item.replace(/question/gi, left.toLowerCase()).replace(/answer/gi, right.toLowerCase()),
+      ),
+    };
   }
-  if (lens.id === "consensus_outliers") {
+  if (lens.id === "consensus_outliers" || lens.id === "unpopular_opinion") {
     return consensusLocal(prompt, items);
   }
   if (lens.id === "misconceptions") {
     const labels = lens.fixedBuckets ?? ["Accurate", "Partial", "Misconception", "Aside"];
     const buckets = new Map(labels.map((label) => [label, [] as string[]]));
     for (const item of items) {
-      buckets.get(misconceptionHints(item.text))!.push(item.id);
+      const hint = misconceptionHints(item.text);
+      const target = labels.includes(hint) ? hint : (labels[labels.length - 1] ?? hint);
+      buckets.get(target)!.push(item.id);
     }
     const themes: Theme[] = labels.map((label, index) => ({
       id: `th_${index}`,
@@ -265,18 +279,27 @@ export function groupLocallyWithLens(
       pairs: [],
     };
   }
-  if (lens.id === "custom_buckets") {
-    const labels = (bucketLabels ?? []).map((label) => label.trim()).filter(Boolean).slice(0, 5);
-    const themes = assignBuckets(items, labels, labels.includes("Aside") ? "Aside" : "Left aside");
-    return {
-      overview: clip(`Sorted into ${labels.join(", ")} from wording on this machine.`, 400),
-      themes,
-      tensions: [],
-      followUps: [`What would move more voices into “${labels[0] ?? "the first bucket"}”?`],
-      concepts: conceptsFromThemes(themes),
-      responseCount: items.length,
-      pairs: [],
-    };
+  if (lens.layout === "buckets") {
+    const labels = (
+      lens.fixedBuckets ??
+      (bucketLabels ?? []).map((label) => label.trim()).filter(Boolean)
+    ).slice(0, 5);
+    if (labels.length >= 2) {
+      const fallback = labels.find((label) => /aside|other|unsure|left/i.test(label)) ?? "Left aside";
+      const themes = assignBuckets(items, labels, fallback);
+      return {
+        overview: clip(
+          `${lens.label}: sorted into ${labels.join(", ")} from wording on this machine.`,
+          400,
+        ),
+        themes,
+        tensions: [],
+        followUps: [`What would move more voices into “${labels[0]}”?`],
+        concepts: conceptsFromThemes(themes),
+        responseCount: items.length,
+        pairs: [],
+      };
+    }
   }
   return { ...groupLocally(prompt, items), pairs: [] };
 }

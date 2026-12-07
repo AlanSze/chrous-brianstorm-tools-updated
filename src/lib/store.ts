@@ -4,7 +4,13 @@ import path from "path";
 import { DEMO_CODE, DEMO_HOST_KEY } from "@/lib/demo";
 import { ChorusError } from "@/lib/errors";
 import { liveConcepts } from "@/lib/group";
-import { groupLocallyWithLens, isLensId, lensById, publicLenses } from "@/lib/lenses";
+import {
+  groupLocallyWithLens,
+  isLensId,
+  lensById,
+  publicCategories,
+  publicLenses,
+} from "@/lib/lenses";
 import { groupWithModel, llmConfig } from "@/lib/llm";
 import { SAMPLE_LINES, SAMPLE_PROMPT, SAMPLE_TITLE, type SampleLine } from "@/lib/sample";
 import {
@@ -844,6 +850,7 @@ export function hostView(code: string, hostKey: string): HostSnapshot {
       }),
     analyses: db.analyses.filter((analysis) => rounds.some((round) => round.id === analysis.roundId)),
     lenses: publicLenses(),
+    lensCategories: publicCategories(),
     llm: { configured: llmConfig().configured, model: llmConfig().model },
     replay:
       replay && replay.code === room.code

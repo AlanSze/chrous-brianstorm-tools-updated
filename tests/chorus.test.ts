@@ -27,7 +27,7 @@ import {
   submitSortRace,
 } from "@/lib/store";
 import { detailForConcept } from "@/lib/concept-detail";
-import { groupLocallyWithLens, lensById } from "@/lib/lenses";
+import { groupLocallyWithLens, LENSES, lensById, publicCategories } from "@/lib/lenses";
 import { buildSortResults, parseAnswerKey, parseItemLines, parseLabelLines } from "@/lib/sort-race";
 import { layoutCloud } from "@/lib/wordcloud";
 
@@ -381,7 +381,38 @@ describe("lens library", () => {
 
     const host = hostView(room.code, room.hostKey);
     expect(host.lenses.map((lens) => lens.id)).toContain("questions_answers");
+    expect(host.lenses.some((lens) => lens.id === "peel")).toBe(true);
+    expect(host.lensCategories.some((category) => category.id === "subject" && category.count > 0)).toBe(
+      true,
+    );
     expect(host.analyses.filter((item) => item.roundId === host.activeRoundId)).toHaveLength(3);
+  });
+
+  it("presets the brainstorm into subject categories", () => {
+    const categories = publicCategories();
+    expect(categories.map((item) => item.id)).toEqual([
+      "core",
+      "synthesize",
+      "debate",
+      "exam",
+      "subject",
+      "gamified",
+      "pulse",
+    ]);
+    expect(LENSES.length).toBeGreaterThanOrEqual(40);
+    expect(LENSES.every((lens) => categories.some((category) => category.id === lens.category))).toBe(
+      true,
+    );
+    const peel = lensById("peel");
+    expect(peel.fixedBuckets).toEqual(["Point", "Evidence", "Explain", "Link", "Aside"]);
+    const draft = groupLocallyWithLens(peel, "Write a PEEL paragraph", [
+      { id: "1", text: "AI drafts need a human reader for tone." },
+      { id: "2", text: "For example, the model flattened our thesis." },
+      { id: "3", text: "Therefore we should keep peer review." },
+    ], null);
+    expect(draft.themes.map((theme) => theme.label)).toEqual(
+      expect.arrayContaining(["Point", "Evidence", "Explain", "Link", "Aside"]),
+    );
   });
 
   it("pairs questions with answers and flags consensus outliers locally", () => {
