@@ -1,5 +1,5 @@
 import { ChorusError } from "@/lib/errors";
-import { fail, hostKeyOf, json, live, readJson, seatOf } from "@/lib/http";
+import { clientIdOf, fail, hostKeyOf, json, live, readJson, seatOf } from "@/lib/http";
 import { openSortRace, startSortRace, submitSortRace } from "@/lib/store";
 
 type Ctx = { params: Promise<{ code: string }> };
@@ -50,10 +50,15 @@ export async function POST(request: Request, ctx: Ctx) {
           })
         : [];
       return json(
-        await submitSortRace(code, token, {
-          startedAt: Number(body.startedAt),
-          assignments,
-        }),
+        await submitSortRace(
+          code,
+          token,
+          {
+            startedAt: Number(body.startedAt),
+            assignments,
+          },
+          clientIdOf(request),
+        ),
       );
     }
 

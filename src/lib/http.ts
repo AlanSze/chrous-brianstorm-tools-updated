@@ -34,6 +34,15 @@ export function seatOf(request: Request) {
   return token || null;
 }
 
+/** Coarse client identity for rate limits (never trusted for authorization). */
+export function clientIdOf(request: Request) {
+  const forwarded = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
+  if (forwarded) return forwarded.slice(0, 80);
+  const real = request.headers.get("x-real-ip")?.trim();
+  if (real) return real.slice(0, 80);
+  return "local";
+}
+
 export function fail(error: unknown) {
   if (error instanceof ChorusError) return json({ error: error.message }, error.status);
   console.error(error);

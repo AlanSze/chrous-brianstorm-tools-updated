@@ -1,4 +1,4 @@
-import { fail, json, live, readJson, seatOf } from "@/lib/http";
+import { clientIdOf, fail, json, live, readJson, seatOf } from "@/lib/http";
 import { ChorusError } from "@/lib/errors";
 import { submitResponse } from "@/lib/store";
 
@@ -11,7 +11,10 @@ export async function POST(request: Request, ctx: Ctx) {
     const token = seatOf(request);
     if (!token) throw new ChorusError("Join the room before sending a response.", 401);
     const body = await readJson(request);
-    return json(await submitResponse(code, token, String(body.text ?? "")), 201);
+    return json(
+      await submitResponse(code, token, String(body.text ?? ""), clientIdOf(request)),
+      201,
+    );
   } catch (error) {
     return fail(error);
   }

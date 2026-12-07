@@ -1,4 +1,4 @@
-import { randomBytes, timingSafeEqual } from "crypto";
+import { randomBytes } from "crypto";
 import { DEMO_CODE } from "@/lib/demo";
 import { ChorusError } from "@/lib/errors";
 import { liveConcepts } from "@/lib/group";
@@ -9,9 +9,16 @@ import {
   publicCategories,
   publicLenses,
 } from "@/lib/lenses";
+import { assertRateLimit, LIMITS, resetRateLimitsForTests } from "@/lib/limits";
 import { groupWithModel, llmConfig } from "@/lib/llm";
-import { clearPayloadForTests, loadPayload, savePayload } from "@/lib/persistence";
+import {
+  clearPayloadForTests,
+  loadVersionedPayload,
+  savePayloadIfVersion,
+  type ChorusPayload,
+} from "@/lib/persistence";
 import { SAMPLE_LINES, SAMPLE_PROMPT, SAMPLE_TITLE, type SampleLine } from "@/lib/sample";
+import { hashSecret, hashedForm, mintSecret, secretsMatch } from "@/lib/secrets";
 import {
   buildSortResults,
   scoreRun,
@@ -34,6 +41,7 @@ import type {
 type Room = {
   id: string;
   code: string;
+  /** SHA-256 of the host key (or legacy plaintext hex during migration). */
   hostKey: string;
   title: string;
   createdAt: number;
@@ -57,7 +65,10 @@ type Round = {
 type Participant = {
   id: string;
   roomId: string;
+  /** SHA-256 of the seat token (or legacy plaintext hex during migration). */
   token: string;
+  /** Stable device identity hash so rejoining cannot reset per-person caps. */
+  clientKeyHash: string | null;
   displayName: string | null;
   unnamedIndex: number | null;
   scriptKey: string | null;
@@ -122,7 +133,10 @@ function normalizeDb(raw: DB): DB {
       kind: round.kind ?? "discussion",
       sortRace: round.sortRace ?? null,
     })),
-    participants: raw.participants ?? [],
+    participants: (raw.participants ?? []).map((participant) => ({
+      ...participant,
+      clientKeyHash: participant.clientKeyHash ?? null,
+    })),
     responses: raw.responses ?? [],
     analyses: (raw.analyses ?? []).map((analysis) => normalizeAnalysis(analysis)),
     sortRuns: raw.sortRuns ?? [],
@@ -138,37 +152,63 @@ function analysisForRound(db: DB, roundId: string, preferred?: LensId | null) {
   return rows.at(-1) ?? null;
 }
 
-async function writeDb(db: DB) {
-  await savePayload(db);
-}
+type LoadedDb = { db: DB; version: number };
+
+let writeChain: Promise<unknown> = Promise.resolve();
 
 async function readDb(): Promise<DB> {
-  const raw = await loadPayload();
-  if (!raw) {
-    const db = emptyDb();
-    if (process.env.CHORUS_SKIP_SEED !== "1") insertSampleRoom(db, "full", { code: DEMO_CODE });
-    await writeDb(db);
-    return db;
-  }
-  return normalizeDb(raw as DB);
+  return (await readVersionedDb()).db;
 }
 
+async function readVersionedDb(): Promise<LoadedDb> {
+  const envelope = await loadVersionedPayload();
+  if (!envelope) {
+    const db = emptyDb();
+    if (process.env.CHORUS_SKIP_SEED !== "1") insertSampleRoom(db, "full", { code: DEMO_CODE });
+    const saved = await savePayloadIfVersion(db as unknown as ChorusPayload, 0);
+    if (!saved) return readVersionedDb();
+    return { db, version: 1 };
+  }
+  return { db: normalizeDb(envelope.payload as DB), version: envelope.version };
+}
+
+/**
+ * Serialize writers in-process and compare-and-swap the durable version so
+ * overlapping requests cannot silently overwrite each other.
+ */
 async function updateDb<T>(fn: (db: DB) => T | Promise<T>): Promise<T> {
-  const db = await readDb();
-  const result = await fn(db);
-  await writeDb(db);
-  return result;
+  const run = async (): Promise<T> => {
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const { db, version } = await readVersionedDb();
+      const result = await fn(db);
+      const saved = await savePayloadIfVersion(db as unknown as ChorusPayload, version);
+      if (saved) return result;
+    }
+    throw new ChorusError("The room is busy. Try again in a moment.", 409);
+  };
+  const next = writeChain.then(run, run);
+  writeChain = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
 }
 
 function rid(prefix: string) {
   return `${prefix}_${randomBytes(8).toString("hex")}`;
 }
 
-function keysMatch(given: string, expected: string) {
-  const left = Buffer.from(given);
-  const right = Buffer.from(expected);
-  if (left.length === 0 || left.length !== right.length) return false;
-  return timingSafeEqual(left, right);
+function cleanClientKey(value: unknown): string | null {
+  if (value == null || value === "") return null;
+  if (typeof value !== "string") throw new ChorusError("That device key is not valid.", 400);
+  const text = value.trim();
+  if (text.length < 16 || text.length > 80) {
+    throw new ChorusError("That device key is not valid.", 400);
+  }
+  if (!/^[A-Za-z0-9_-]+$/.test(text)) {
+    throw new ChorusError("That device key is not valid.", 400);
+  }
+  return text;
 }
 
 function cleanLine(value: unknown, label: string, max: number) {
@@ -206,9 +246,10 @@ function mustRoom(db: DB, code: string) {
 
 function mustHost(db: DB, code: string, hostKey: string) {
   const room = mustRoom(db, code);
-  if (!keysMatch(hostKey, room.hostKey)) {
+  if (!secretsMatch(hostKey, room.hostKey)) {
     throw new ChorusError("That host key does not open this room.", 401);
   }
+  room.hostKey = hashedForm(hostKey, room.hostKey);
   return room;
 }
 
@@ -220,9 +261,10 @@ function latestRound(db: DB, room: Room) {
 
 function mustParticipant(db: DB, room: Room, token: string) {
   const participant = db.participants.find(
-    (item) => item.roomId === room.id && keysMatch(token, item.token),
+    (item) => item.roomId === room.id && secretsMatch(token, item.token),
   );
   if (!participant) throw new ChorusError("This seat is no longer valid. Join again.", 401);
+  participant.token = hashedForm(token, participant.token);
   return participant;
 }
 
@@ -256,7 +298,8 @@ function addScripted(db: DB, line: SampleLine, createdAt: number, code: string) 
     participant = {
       id: rid("p"),
       roomId: room.id,
-      token: randomBytes(18).toString("hex"),
+      token: hashSecret(mintSecret()),
+      clientKeyHash: null,
       displayName: line.name,
       unnamedIndex: line.name
         ? null
@@ -283,13 +326,12 @@ function insertSampleRoom(
   options: { code: string; hostKey?: string },
 ) {
   const now = Date.now();
+  const plaintextHost =
+    options.hostKey && options.hostKey.length >= 24 ? options.hostKey : mintSecret();
   const room: Room = {
     id: rid("room"),
     code: options.code,
-    hostKey:
-      options.hostKey && options.hostKey.length >= 24
-        ? options.hostKey
-        : randomBytes(18).toString("hex"),
+    hostKey: hashSecret(plaintextHost),
     title: SAMPLE_TITLE,
     createdAt: now,
     isDemo: true,
@@ -309,7 +351,7 @@ function insertSampleRoom(
     createdAt: started,
     sortRace: null,
   });
-  if (mode === "shell") return room;
+  if (mode === "shell") return { room, hostKey: plaintextHost };
   SAMPLE_LINES.forEach((line, index) =>
     addScripted(db, line, started + (index + 1) * 20_000, room.code),
   );
@@ -332,13 +374,12 @@ function insertSampleRoom(
     layout: lens.layout,
     bucketLabels: null,
   });
-  return room;
+  return { room, hostKey: plaintextHost };
 }
 
-function clearSampleRoom(db: DB, code: string): { hostKey: string } | null {
+function clearSampleRoom(db: DB, code: string): boolean {
   const room = db.rooms.find((item) => item.code === code && item.isDemo);
-  if (!room) return null;
-  const preservedHostKey = room.hostKey;
+  if (!room) return false;
   const roundIds = new Set(
     db.rounds.filter((round) => round.roomId === room.id).map((round) => round.id),
   );
@@ -348,7 +389,7 @@ function clearSampleRoom(db: DB, code: string): { hostKey: string } | null {
   db.rounds = db.rounds.filter((round) => round.roomId !== room.id);
   db.participants = db.participants.filter((participant) => participant.roomId !== room.id);
   db.rooms = db.rooms.filter((item) => item.id !== room.id);
-  return { hostKey: preservedHostKey };
+  return true;
 }
 
 function buildSortConfig(input: OpenSortRaceInput): SortRaceConfig {
@@ -466,22 +507,44 @@ function roundViews(db: DB, room: Room) {
 }
 
 function makeCode(db: DB) {
-  for (let attempt = 0; attempt < 12; attempt += 1) {
-    const code = [...randomBytes(4)]
+  const length = LIMITS.roomCodeLength;
+  for (let attempt = 0; attempt < 16; attempt += 1) {
+    const code = [...randomBytes(length)]
       .map((byte) => ALPHABET[byte % ALPHABET.length])
-      .join("");
+      .join("")
+      .slice(0, length);
     if (code === DEMO_CODE) continue;
     if (!db.rooms.some((room) => room.code === code)) return code;
   }
   throw new ChorusError("Could not open a room code. Try again.", 500);
 }
 
+function assertRoomCapacity(db: DB) {
+  const live = db.rooms.filter((room) => room.code !== DEMO_CODE).length;
+  if (live >= LIMITS.maxRooms) {
+    throw new ChorusError("This server is holding as many rooms as it can. Try again later.", 503);
+  }
+}
+
+function participantIdsForCap(db: DB, room: Room, participant: Participant) {
+  if (!participant.clientKeyHash) return new Set([participant.id]);
+  return new Set(
+    db.participants
+      .filter(
+        (item) => item.roomId === room.id && item.clientKeyHash === participant.clientKeyHash,
+      )
+      .map((item) => item.id),
+  );
+}
+
 export async function resetStoreForTests() {
   stopReplay();
+  resetRateLimitsForTests();
   await clearPayloadForTests();
 }
 
-export async function createRoom(input: CreateRoomInput) {
+export async function createRoom(input: CreateRoomInput, clientId = "local") {
+  assertRateLimit(`create:${clientId}`, LIMITS.createRoomPerHour, 60 * 60 * 1000);
   const title = cleanLine(input.title, "The title", 80);
   const prompt = cleanLine(input.prompt, "The prompt", 280);
   const kind: RoundKind = input.kind === "sort_race" ? "sort_race" : "discussion";
@@ -497,10 +560,12 @@ export async function createRoom(input: CreateRoomInput) {
         })
       : null;
   return await updateDb((db) => {
+    assertRoomCapacity(db);
+    const plaintextHost = mintSecret();
     const room: Room = {
       id: rid("room"),
       code: makeCode(db),
-      hostKey: randomBytes(18).toString("hex"),
+      hostKey: hashSecret(plaintextHost),
       title,
       createdAt: Date.now(),
       isDemo: false,
@@ -519,18 +584,47 @@ export async function createRoom(input: CreateRoomInput) {
       createdAt: Date.now(),
       sortRace,
     });
-    return { code: room.code, hostKey: room.hostKey, title: room.title, kind };
+    return { code: room.code, hostKey: plaintextHost, title: room.title, kind };
   });
 }
 
-export async function joinRoom(code: string, displayName: string | null) {
+export async function joinRoom(
+  code: string,
+  displayName: string | null,
+  options?: { clientKey?: unknown; clientId?: string },
+) {
+  assertRateLimit(
+    `join:${options?.clientId ?? "local"}`,
+    LIMITS.joinPerMinute,
+    60 * 1000,
+  );
+  const clientKey = cleanClientKey(options?.clientKey);
+  const clientKeyHash = clientKey ? hashSecret(clientKey) : null;
   return await updateDb((db) => {
     const room = mustRoom(db, code);
     const name = room.askForNames ? cleanName(displayName) : null;
+    const existing =
+      clientKeyHash == null
+        ? null
+        : db.participants.find(
+            (item) => item.roomId === room.id && item.clientKeyHash === clientKeyHash,
+          );
+    if (existing) {
+      const plaintextToken = mintSecret();
+      existing.token = hashSecret(plaintextToken);
+      if (room.askForNames && name) existing.displayName = name;
+      return { token: plaintextToken, participant: publicParticipant(existing) };
+    }
+    const seated = db.participants.filter((item) => item.roomId === room.id).length;
+    if (seated >= LIMITS.maxParticipantsPerRoom) {
+      throw new ChorusError("This room is full.", 403);
+    }
+    const plaintextToken = mintSecret();
     const participant: Participant = {
       id: rid("p"),
       roomId: room.id,
-      token: randomBytes(18).toString("hex"),
+      token: hashSecret(plaintextToken),
+      clientKeyHash,
       displayName: name,
       unnamedIndex: name
         ? null
@@ -540,11 +634,17 @@ export async function joinRoom(code: string, displayName: string | null) {
       createdAt: Date.now(),
     };
     db.participants.push(participant);
-    return { token: participant.token, participant: publicParticipant(participant) };
+    return { token: plaintextToken, participant: publicParticipant(participant) };
   });
 }
 
-export async function submitResponse(code: string, token: string, text: string) {
+export async function submitResponse(
+  code: string,
+  token: string,
+  text: string,
+  clientId = "local",
+) {
+  assertRateLimit(`write:${clientId}`, LIMITS.writePerMinute, 60 * 1000);
   const clean = cleanResponse(text);
   return await updateDb((db) => {
     const room = mustRoom(db, code);
@@ -554,9 +654,12 @@ export async function submitResponse(code: string, token: string, text: string) 
       throw new ChorusError("This round is a sort race. Assign the cards instead.", 400);
     }
     if (round.status !== "open") throw new ChorusError("This round is closed.", 409);
-    const sent = db.responses.filter(
-      (response) => response.roundId === round.id && response.participantId === participant.id,
-    ).length;
+    const roundResponses = db.responses.filter((response) => response.roundId === round.id);
+    if (roundResponses.length >= LIMITS.maxResponsesPerRound) {
+      throw new ChorusError("This round already has as many responses as it can hold.", 403);
+    }
+    const seats = participantIdsForCap(db, room, participant);
+    const sent = roundResponses.filter((response) => seats.has(response.participantId)).length;
     if (sent >= room.maxPerPerson) {
       throw new ChorusError(
         room.maxPerPerson === 1
@@ -676,7 +779,9 @@ export async function submitSortRace(
   code: string,
   token: string,
   payload: { startedAt: number; assignments: { itemId: string; labelId: string }[] },
+  clientId = "local",
 ) {
+  assertRateLimit(`write:${clientId}`, LIMITS.writePerMinute, 60 * 1000);
   return await updateDb((db) => {
     const room = mustRoom(db, code);
     const participant = mustParticipant(db, room, token);
@@ -688,7 +793,12 @@ export async function submitSortRace(
     if (!round.sortRace.startedAt) {
       throw new ChorusError("Wait for the teacher to start the race.", 409);
     }
-    if (db.sortRuns.some((run) => run.roundId === round.id && run.participantId === participant.id)) {
+    const seats = participantIdsForCap(db, room, participant);
+    const roundRuns = db.sortRuns.filter((run) => run.roundId === round.id);
+    if (roundRuns.length >= LIMITS.maxSortRunsPerRound) {
+      throw new ChorusError("This race already has as many finishes as it can hold.", 403);
+    }
+    if (roundRuns.some((run) => seats.has(run.participantId))) {
       throw new ChorusError("You already finished this race.", 409);
     }
     const labelIds = new Set(round.sortRace.labels.map((label) => label.id));
@@ -749,16 +859,44 @@ export async function studentView(code: string, token: string | null): Promise<S
   const room = mustRoom(db, code);
   const round = latestRound(db, room);
   const participant = token ? mustParticipant(db, room, token) : null;
-  const mine = participant
-    ? db.responses.filter((response) => response.participantId === participant.id)
-    : [];
+  const llm = llmConfig();
+  // Unauthenticated peek: confirm the room exists without leaking the prompt,
+  // sort-race cards, or response counts that make short codes worth enumerating.
+  if (!participant) {
+    return {
+      room: {
+        code: room.code,
+        title: room.title,
+        askForNames: room.askForNames,
+        maxPerPerson: room.maxPerPerson,
+        showCloudToStudents: false,
+      },
+      round: {
+        id: round.id,
+        index: round.index,
+        prompt: "",
+        status: round.status,
+        kind: round.kind ?? "discussion",
+      },
+      joined: false,
+      me: null,
+      myResponses: [],
+      responseCount: 0,
+      concepts: null,
+      legend: null,
+      sortRace: null,
+      usesExternalModel: llm.configured,
+    };
+  }
+  const seats = participantIdsForCap(db, room, participant);
+  const mine = db.responses.filter((response) => seats.has(response.participantId));
   const analysis = analysisForRound(db, round.id);
   const visible = visibleItems(db, round.id);
   const cloud =
     round.kind === "sort_race"
       ? { concepts: [] as Concept[], freshCount: 0 }
       : conceptsFor(round.prompt, visible, analysis);
-  const show = room.showCloudToStudents && participant !== null && round.kind !== "sort_race";
+  const show = room.showCloudToStudents && round.kind !== "sort_race";
   return {
     room: {
       code: room.code,
@@ -774,8 +912,8 @@ export async function studentView(code: string, token: string | null): Promise<S
       status: round.status,
       kind: round.kind ?? "discussion",
     },
-    joined: participant !== null,
-    me: participant ? publicParticipant(participant) : null,
+    joined: true,
+    me: publicParticipant(participant),
     myResponses: mine.map((response) => {
       const owner = db.rounds.find((item) => item.id === response.roundId);
       return {
@@ -800,13 +938,9 @@ export async function studentView(code: string, token: string | null): Promise<S
         : null,
     sortRace:
       round.kind === "sort_race"
-        ? studentSortRace(
-            db,
-            round,
-            participant?.id ?? null,
-            participant?.id ?? room.code,
-          )
+        ? studentSortRace(db, round, participant.id, participant.id)
         : null,
+    usesExternalModel: llm.configured,
   };
 }
 
@@ -940,11 +1074,9 @@ export async function startReplay(code: string, hostKey: string, options?: { tim
   const roomCode = room.code;
   stopReplay();
   await updateDb((next) => {
-    const preserved = clearSampleRoom(next, roomCode);
-    insertSampleRoom(next, "shell", {
-      code: roomCode,
-      hostKey: preserved?.hostKey ?? hostKey,
-    });
+    mustHost(next, roomCode, hostKey);
+    clearSampleRoom(next, roomCode);
+    insertSampleRoom(next, "shell", { code: roomCode, hostKey });
   });
   const replay: ReplayState = {
     cursor: 0,
@@ -977,11 +1109,9 @@ export async function restoreDemo(code: string, hostKey: string) {
   const roomCode = room.code;
   stopReplay();
   await updateDb((next) => {
-    const preserved = clearSampleRoom(next, roomCode);
-    insertSampleRoom(next, "full", {
-      code: roomCode,
-      hostKey: preserved?.hostKey ?? hostKey,
-    });
+    mustHost(next, roomCode, hostKey);
+    clearSampleRoom(next, roomCode);
+    insertSampleRoom(next, "full", { code: roomCode, hostKey });
   });
 }
 
@@ -999,10 +1129,12 @@ export async function ensureDemo() {
  * Does not return the shared DEMO room host key — each open gets a fresh room + key,
  * the same pattern as creating any other room.
  */
-export async function openSample() {
+export async function openSample(clientId = "local") {
+  assertRateLimit(`sample:${clientId}`, LIMITS.openSamplePerHour, 60 * 60 * 1000);
   return await updateDb((db) => {
-    const room = insertSampleRoom(db, "full", { code: makeCode(db) });
-    return { code: room.code, hostKey: room.hostKey, title: room.title };
+    assertRoomCapacity(db);
+    const sample = insertSampleRoom(db, "full", { code: makeCode(db) });
+    return { code: sample.room.code, hostKey: sample.hostKey, title: sample.room.title };
   });
 }
 

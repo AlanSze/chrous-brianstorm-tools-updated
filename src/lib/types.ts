@@ -186,6 +186,8 @@ export type StudentSnapshot = {
   concepts: Concept[] | null;
   legend: { id: string; label: string }[] | null;
   sortRace: SortRaceStudent | null;
+  /** True when the teacher desk may send response text to a configured model provider. */
+  usesExternalModel: boolean;
 };
 
 export type CreateRoomInput = {

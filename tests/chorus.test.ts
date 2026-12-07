@@ -213,8 +213,16 @@ describe("room flow", () => {
       askForNames: true,
       maxPerPerson: 3,
     });
-    const maya = await joinRoom(room.code, "Maya Chen");
-    const jonah = await joinRoom(room.code, null);
+    expect(room.code).toHaveLength(8);
+    expect(room.hostKey).toHaveLength(48);
+    const peek = await studentView(room.code, null);
+    expect(peek.joined).toBe(false);
+    expect(peek.round?.prompt).toBe("");
+    expect(peek.responseCount).toBe(0);
+    expect(JSON.stringify(peek)).not.toContain("getting in the way");
+
+    const maya = await joinRoom(room.code, "Maya Chen", { clientKey: "maya-device-key-0001" });
+    const jonah = await joinRoom(room.code, null, { clientKey: "jonah-device-key-0001" });
     const sentence = "The silence after a hard question is the thing I want us to protect from rushing.";
     await submitResponse(room.code, maya.token, sentence);
     await submitResponse(room.code, jonah.token, "I need a moment before I speak.");
@@ -232,11 +240,30 @@ describe("room flow", () => {
     expect(student.responseCount).toBe(2);
     expect(student.concepts).toBeNull();
     expect(student.myResponses).toHaveLength(1);
+    expect(student.round?.prompt).toMatch(/getting in the way/);
 
     await setCloudVisibility(room.code, room.hostKey, true);
     const revealed = await studentView(room.code, jonah.token);
     expect(revealed.concepts?.length).toBeGreaterThan(0);
     expect(JSON.stringify(revealed)).not.toContain(sentence);
+  });
+
+  it("reuses a device seat so rejoining cannot reset the response cap", async () => {
+    const room = await createRoom({
+      title: "Cap check",
+      prompt: "One thought only.",
+      showCloudToStudents: false,
+      askForNames: false,
+      maxPerPerson: 1,
+    });
+    const first = await joinRoom(room.code, null, { clientKey: "same-device-key-aaaa" });
+    await submitResponse(room.code, first.token, "First and only.");
+    const again = await joinRoom(room.code, null, { clientKey: "same-device-key-aaaa" });
+    expect(again.participant.id).toBe(first.participant.id);
+    expect(again.token).not.toBe(first.token);
+    await expect(submitResponse(room.code, again.token, "Trying again.")).rejects.toThrow(
+      /already sent/i,
+    );
   });
 
   it("locks a round, caps responses, hides a line from the grouping, and opens the next question", async () => {
@@ -295,7 +322,8 @@ describe("room flow", () => {
   it("plays and restores a private sample copy without exposing the shared DEMO key", async () => {
     const sample = await openSample();
     expect(sample.code).not.toBe(DEMO_CODE);
-    expect(sample.hostKey.length).toBeGreaterThanOrEqual(24);
+    expect(sample.hostKey.length).toBe(48);
+    expect(sample.code).toHaveLength(8);
     const before = await hostView(sample.code, sample.hostKey);
     expect(before.responses.length).toBe(SAMPLE_LINES.length);
     expect(before.analyses[0]?.source).toBe("local");

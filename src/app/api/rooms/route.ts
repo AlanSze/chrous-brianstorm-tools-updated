@@ -1,4 +1,4 @@
-import { fail, json, live, readJson } from "@/lib/http";
+import { clientIdOf, fail, json, live, readJson } from "@/lib/http";
 import { createRoom } from "@/lib/store";
 
 export async function POST(request: Request) {
@@ -29,15 +29,18 @@ export async function POST(request: Request) {
               : [],
           }
         : undefined;
-    const room = await createRoom({
-      title: String(body.title ?? ""),
-      prompt: String(body.prompt ?? ""),
-      showCloudToStudents: body.showCloudToStudents === true,
-      askForNames: body.askForNames !== false,
-      maxPerPerson: Number(body.maxPerPerson),
-      kind,
-      sortRace,
-    });
+    const room = await createRoom(
+      {
+        title: String(body.title ?? ""),
+        prompt: String(body.prompt ?? ""),
+        showCloudToStudents: body.showCloudToStudents === true,
+        askForNames: body.askForNames !== false,
+        maxPerPerson: Number(body.maxPerPerson),
+        kind,
+        sortRace,
+      },
+      clientIdOf(request),
+    );
     return json(room, 201);
   } catch (error) {
     return fail(error);

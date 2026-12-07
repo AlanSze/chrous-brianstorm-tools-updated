@@ -38,3 +38,16 @@ export function useStoredValue(key: string) {
   );
   return [value, setValue] as const;
 }
+
+/** Stable per-browser id so rejoining the same room cannot reset response caps. */
+export function ensureClientKey() {
+  const key = "chorus.client";
+  const existing = localStorage.getItem(key);
+  if (existing && existing.length >= 16) return existing;
+  const minted =
+    typeof crypto !== "undefined" && "randomUUID" in crypto
+      ? crypto.randomUUID().replace(/-/g, "")
+      : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 14)}`;
+  localStorage.setItem(key, minted);
+  return minted;
+}

@@ -3,7 +3,7 @@
 import { useCallback, useMemo, useState } from "react";
 import { Brand } from "@/components/brand";
 import { api } from "@/components/api";
-import { useHydrated, useStoredValue } from "@/components/stored";
+import { ensureClientKey, useHydrated, useStoredValue } from "@/components/stored";
 import { usePoll } from "@/components/use-poll";
 import { SortRaceStudent } from "@/components/sort-race-student";
 import { WordCloud } from "@/components/word-cloud";
@@ -53,7 +53,7 @@ export function JoinRoom({ code }: { code: string }) {
     setActionError(null);
     try {
       const seat = await api<{ token: string }>(`/api/rooms/${code}/join`, {
-        json: { displayName: name },
+        json: { displayName: name, clientKey: ensureClientKey() },
       });
       localStorage.setItem(storageKey, seat.token);
       setToken(seat.token);
@@ -117,12 +117,20 @@ export function JoinRoom({ code }: { code: string }) {
           Round {round?.index ?? 1}
           {freshQuestion ? " · New question" : ""}
         </p>
-        <h1 className="mt-3 font-serif text-4xl leading-tight sm:text-5xl">{round?.prompt}</h1>
-        <p className="mt-3 text-sm text-[#5c5348]" aria-live="polite">
-          {round?.kind === "sort_race"
-            ? `${data.responseCount} ${data.responseCount === 1 ? "finish" : "finishes"}`
-            : `${data.responseCount} ${data.responseCount === 1 ? "response" : "responses"} in the room`}
-        </p>
+        <h1 className="mt-3 font-serif text-4xl leading-tight sm:text-5xl">
+          {data.joined
+            ? round?.prompt
+            : round?.kind === "sort_race"
+              ? "Join to see the cards"
+              : "Join to see the question"}
+        </h1>
+        {data.joined ? (
+          <p className="mt-3 text-sm text-[#5c5348]" aria-live="polite">
+            {round?.kind === "sort_race"
+              ? `${data.responseCount} ${data.responseCount === 1 ? "finish" : "finishes"}`
+              : `${data.responseCount} ${data.responseCount === 1 ? "response" : "responses"} in the room`}
+          </p>
+        ) : null}
       </div>
 
       {!data.joined ? (
@@ -131,6 +139,11 @@ export function JoinRoom({ code }: { code: string }) {
             {data.room.askForNames
               ? "A name is optional. If you share one, the teacher can see it on their desk. The projector never shows names."
               : "This room is unnamed. The projector never shows names."}
+          </p>
+          <p className="text-sm leading-relaxed text-[#5c5348]">
+            {data.usesExternalModel
+              ? "If the teacher runs AI grouping, your response text (not your name) may be sent to an external model provider the teacher configured."
+              : "Grouping on this server stays on the machine. If a teacher later connects an external model, response text may be sent to that provider."}
           </p>
           {data.room.askForNames ? (
             <div className="space-y-2">
