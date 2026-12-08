@@ -359,12 +359,7 @@ export function Desk({ code }: { code: string }) {
       ) : null}
       {analysis ? (
         <p className="text-sm text-[#5c5348]">
-          {analysis.source === "llm"
-            ? `Grouped by ${analysis.model}. Response text was sent to that provider.`
-            : analysis.warning ||
-              (data.llm.configured
-                ? "Grouped from shared wording on this machine."
-                : "Grouped from shared wording on this machine. External model grouping needs an LLM key and CHORUS_ALLOW_EXTERNAL_LLM.")}
+          {analysis.warning || "Grouped from shared wording on this machine."}
           {round.freshCount > 0
             ? ` ${round.freshCount} ${round.freshCount === 1 ? "response has" : "responses have"} arrived since.`
             : ""}

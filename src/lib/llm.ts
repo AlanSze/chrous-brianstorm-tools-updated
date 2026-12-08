@@ -48,40 +48,15 @@ const ModelSchema = z.object({
 });
 
 export type LlmConfig = {
-  /** True only when a key is set and external sends are explicitly allowed. */
+  /** Always false: Chorus groups on this machine and never sends student text out. */
   configured: boolean;
-  hasApiKey: boolean;
-  externalAllowed: boolean;
   model: string | null;
-  modelName: string;
-  baseUrl: string;
-  apiKey: string;
 };
 
-function envFlag(name: string) {
-  const value = (process.env[name] || "").trim().toLowerCase();
-  return value === "1" || value === "true" || value === "yes" || value === "on";
-}
-
 export function llmConfig(): LlmConfig {
-  const apiKey = (process.env.LLM_API_KEY || process.env.OPENAI_API_KEY || "").trim();
-  const modelName = (process.env.LLM_MODEL || "gpt-4o-mini").trim();
-  const baseUrl = (process.env.LLM_BASE_URL || "https://api.openai.com/v1").replace(
-    /\/$/,
-    "",
-  );
-  const hasApiKey = apiKey.length > 0;
-  // Student responses leave the app only when the operator opts in.
-  const externalAllowed = envFlag("CHORUS_ALLOW_EXTERNAL_LLM");
-  const configured = hasApiKey && externalAllowed;
   return {
-    configured,
-    hasApiKey,
-    externalAllowed,
-    model: configured ? modelName : null,
-    modelName,
-    baseUrl,
-    apiKey,
+    configured: false,
+    model: null,
   };
 }
 
@@ -306,138 +281,17 @@ export function normalizeModelResult(
   };
 }
 
-function extractJson(text: string): unknown {
-  const trimmed = text.trim();
-  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/);
-  return JSON.parse(fenced ? fenced[1]! : trimmed);
-}
-
-function jsonShapeFor(lens: LensDefinition) {
-  const base = {
-    overview: "string",
-    themes: [
-      {
-        label: "string",
-        summary: "string",
-        keywords: ["string"],
-        responseIds: ["id"],
-      },
-    ],
-    tensions: [
-      {
-        label: "string",
-        summary: "string",
-        leftLabel: "string",
-        rightLabel: "string",
-        leftResponseIds: ["id"],
-        rightResponseIds: ["id"],
-      },
-    ],
-    followUps: ["string"],
-    concepts: [{ text: "string", weight: 1, themeLabel: "string" }],
-  };
-  if (lens.layout === "relations") {
-    return {
-      ...base,
-      pairs: [
-        {
-          summary: "string",
-          questionIds: ["id"],
-          answerIds: ["id"],
-        },
-      ],
-    };
-  }
-  return base;
-}
-
+/**
+ * External model calls are disabled so student response text never leaves the app.
+ * Callers always fall back to on-machine grouping.
+ */
 export async function groupWithModel(
   prompt: string,
   items: { id: string; text: string }[],
   options?: { lens?: LensDefinition; bucketLabels?: string[] | null },
 ): Promise<{ draft: GroupDraft | null; model: string | null; warning: string | null }> {
-  const config = llmConfig();
-  if (!config.configured) {
-    if (config.hasApiKey && !config.externalAllowed) {
-      return {
-        draft: null,
-        model: null,
-        warning:
-          "An LLM key is set, but external model sends are off (CHORUS_ALLOW_EXTERNAL_LLM). Grouping used the wording on this machine.",
-      };
-    }
-    return { draft: null, model: null, warning: null };
-  }
-  const { assertRateLimit, LIMITS } = await import("@/lib/limits");
-  assertRateLimit("llm:global", LIMITS.llmCallsGlobalPerHour, 60 * 60 * 1000);
-  const lens = options?.lens ?? lensById("themes");
-  const buckets = resolveBucketLabels(lens, options?.bucketLabels ?? null);
-  // Cap payload size so one analyze cannot ship the whole room to a paid provider.
-  const outbound = items.slice(0, LIMITS.maxModelItems).map((item) => ({
-    id: item.id,
-    text: clip(item.text, 400),
-  }));
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 45_000);
-  try {
-    const response = await fetch(`${config.baseUrl}/chat/completions`, {
-      method: "POST",
-      signal: controller.signal,
-      headers: {
-        Authorization: `Bearer ${config.apiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        model: config.modelName,
-        temperature: 0.2,
-        messages: [
-          { role: "system", content: lens.system },
-          {
-            role: "user",
-            content: JSON.stringify({
-              discussionPrompt: clip(prompt, 280),
-              lens: lens.id,
-              buckets,
-              responses: outbound,
-              jsonShape: jsonShapeFor(lens),
-            }),
-          },
-        ],
-      }),
-    });
-    if (!response.ok) {
-      return {
-        draft: null,
-        model: null,
-        warning: `The model returned ${response.status}, so this grouping used the wording on this machine.`,
-      };
-    }
-    const body = (await response.json()) as {
-      choices?: { message?: { content?: string } }[];
-    };
-    const content = body.choices?.[0]?.message?.content;
-    if (!content) {
-      return {
-        draft: null,
-        model: null,
-        warning:
-          "The model returned an empty reading, so this grouping used the wording on this machine.",
-      };
-    }
-    const draft = normalizeModelResult(extractJson(content), items, {
-      lens,
-      bucketLabels: buckets,
-    });
-    return { draft, model: config.modelName, warning: null };
-  } catch {
-    return {
-      draft: null,
-      model: null,
-      warning:
-        "The model could not be reached, so this grouping used the wording on this machine.",
-    };
-  } finally {
-    clearTimeout(timer);
-  }
+  void prompt;
+  void items;
+  void options;
+  return { draft: null, model: null, warning: null };
 }

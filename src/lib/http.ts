@@ -36,23 +36,12 @@ export function seatOf(request: Request) {
 
 /**
  * Coarse client identity for rate limits (never trusted for authorization).
- * Prefer edge-set headers. When X-Forwarded-For is present, use the rightmost
- * value (the hop the trusted proxy appended) — never the client-controlled first.
+ * Do not read X-Forwarded-For, X-Real-IP, or CF-Connecting-IP — callers can
+ * spoof those. Anonymous write routes rely on global rate limits instead.
  */
 export function clientIdOf(request: Request) {
-  const real = request.headers.get("x-real-ip")?.trim();
-  if (real) return real.slice(0, 80);
-  const cf = request.headers.get("cf-connecting-ip")?.trim();
-  if (cf) return cf.slice(0, 80);
-  const forwarded = request.headers
-    .get("x-forwarded-for")
-    ?.split(",")
-    .map((part) => part.trim())
-    .filter(Boolean);
-  if (forwarded && forwarded.length > 0) {
-    return forwarded[forwarded.length - 1]!.slice(0, 80);
-  }
-  return "local";
+  void request;
+  return "anon";
 }
 
 export function fail(error: unknown) {

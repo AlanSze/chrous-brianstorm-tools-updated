@@ -520,9 +520,21 @@ function makeCode(db: DB) {
 }
 
 function assertRoomCapacity(db: DB) {
-  const live = db.rooms.filter((room) => room.code !== DEMO_CODE).length;
+  // Sample/demo rooms have their own cap and must not fill the real-room budget.
+  const live = db.rooms.filter((room) => !room.isDemo).length;
   if (live >= LIMITS.maxRooms) {
     throw new ChorusError("This server is holding as many rooms as it can. Try again later.", 503);
+  }
+}
+
+function pruneSampleRooms(db: DB) {
+  const samples = db.rooms
+    .filter((room) => room.isDemo && room.code !== DEMO_CODE)
+    .sort((a, b) => a.createdAt - b.createdAt);
+  while (samples.length >= LIMITS.maxSampleRooms) {
+    const oldest = samples.shift();
+    if (!oldest) break;
+    clearSampleRoom(db, oldest.code);
   }
 }
 
@@ -1137,7 +1149,7 @@ export async function openSample(clientId = "local") {
   assertRateLimit(`sample:${clientId}`, LIMITS.openSamplePerHour, 60 * 60 * 1000);
   assertRateLimit("sample:global", LIMITS.openSampleGlobalPerHour, 60 * 60 * 1000);
   return await updateDb((db) => {
-    assertRoomCapacity(db);
+    pruneSampleRooms(db);
     const sample = insertSampleRoom(db, "full", { code: makeCode(db) });
     return { code: sample.room.code, hostKey: sample.hostKey, title: sample.room.title };
   });

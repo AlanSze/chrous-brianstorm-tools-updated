@@ -347,7 +347,7 @@ describe("room flow", () => {
     await expect(studentView(sample.code, null)).rejects.toThrow(/No room/);
   });
 
-  it("falls back when the model cannot be reached", async () => {
+  it("groups on this machine and never calls an external model", async () => {
     process.env.LLM_API_KEY = "test-key";
     process.env.LLM_MODEL = "test-model";
     const room = await createRoom({
@@ -361,13 +361,12 @@ describe("room flow", () => {
     const b = await joinRoom(room.code, "Noor");
     await submitResponse(room.code, a.token, "Give feedback on the draft, not the final wording.");
     await submitResponse(room.code, b.token, "The paid plan shuts people out.");
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => new Response("nope", { status: 503 })),
-    );
+    const fetchSpy = vi.fn(async () => new Response("nope", { status: 503 }));
+    vi.stubGlobal("fetch", fetchSpy);
     const analysis = await analyzeRound(room.code, room.hostKey);
     expect(analysis.source).toBe("local");
-    expect(analysis.warning).toMatch(/wording on this machine/);
+    expect(analysis.model).toBeNull();
+    expect(fetchSpy).not.toHaveBeenCalled();
     expect(analysis.themes.flatMap((theme) => theme.responseIds)).toHaveLength(2);
   });
 });

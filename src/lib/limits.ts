@@ -2,10 +2,11 @@ import { ChorusError } from "@/lib/errors";
 
 export const LIMITS = {
   maxRooms: 120,
+  /** Private sample copies; does not count against maxRooms. */
+  maxSampleRooms: 24,
   maxParticipantsPerRoom: 100,
   maxResponsesPerRound: 600,
   maxSortRunsPerRound: 100,
-  maxModelItems: 80,
   roomCodeLength: 8,
   createRoomPerHour: 12,
   createRoomGlobalPerHour: 40,
@@ -16,7 +17,6 @@ export const LIMITS = {
   writePerMinute: 90,
   analyzePerRoomPerHour: 8,
   analyzeGlobalPerHour: 40,
-  llmCallsGlobalPerHour: 30,
 } as const;
 
 type Bucket = { times: number[] };

@@ -141,9 +141,7 @@ export function JoinRoom({ code }: { code: string }) {
               : "This room is unnamed. The projector never shows names."}
           </p>
           <p className="text-sm leading-relaxed text-[#5c5348]">
-            {data.usesExternalModel
-              ? "This server may send your response text (never your name) to an external AI provider when the teacher runs grouping. Local grouping stays on this machine when that is turned off."
-              : "Grouping stays on this machine. Response text is not sent to an external AI provider unless the server operator explicitly enables it."}
+            Grouping stays on this machine. Your response text is not sent to an external AI provider.
           </p>
           {data.room.askForNames ? (
             <div className="space-y-2">
