@@ -142,8 +142,8 @@ export function JoinRoom({ code }: { code: string }) {
           </p>
           <p className="text-sm leading-relaxed text-[#5c5348]">
             {data.usesExternalModel
-              ? "If the teacher runs AI grouping, your response text (not your name) may be sent to an external model provider the teacher configured."
-              : "Grouping on this server stays on the machine. If a teacher later connects an external model, response text may be sent to that provider."}
+              ? "This server may send your response text (never your name) to an external AI provider when the teacher runs grouping. Local grouping stays on this machine when that is turned off."
+              : "Grouping stays on this machine. Response text is not sent to an external AI provider unless the server operator explicitly enables it."}
           </p>
           {data.room.askForNames ? (
             <div className="space-y-2">

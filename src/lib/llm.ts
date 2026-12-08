@@ -48,12 +48,20 @@ const ModelSchema = z.object({
 });
 
 export type LlmConfig = {
+  /** True only when a key is set and external sends are explicitly allowed. */
   configured: boolean;
+  hasApiKey: boolean;
+  externalAllowed: boolean;
   model: string | null;
   modelName: string;
   baseUrl: string;
   apiKey: string;
 };
+
+function envFlag(name: string) {
+  const value = (process.env[name] || "").trim().toLowerCase();
+  return value === "1" || value === "true" || value === "yes" || value === "on";
+}
 
 export function llmConfig(): LlmConfig {
   const apiKey = (process.env.LLM_API_KEY || process.env.OPENAI_API_KEY || "").trim();
@@ -62,9 +70,15 @@ export function llmConfig(): LlmConfig {
     /\/$/,
     "",
   );
+  const hasApiKey = apiKey.length > 0;
+  // Student responses leave the app only when the operator opts in.
+  const externalAllowed = envFlag("CHORUS_ALLOW_EXTERNAL_LLM");
+  const configured = hasApiKey && externalAllowed;
   return {
-    configured: apiKey.length > 0,
-    model: apiKey ? modelName : null,
+    configured,
+    hasApiKey,
+    externalAllowed,
+    model: configured ? modelName : null,
     modelName,
     baseUrl,
     apiKey,
@@ -343,9 +357,26 @@ export async function groupWithModel(
   options?: { lens?: LensDefinition; bucketLabels?: string[] | null },
 ): Promise<{ draft: GroupDraft | null; model: string | null; warning: string | null }> {
   const config = llmConfig();
-  if (!config.configured) return { draft: null, model: null, warning: null };
+  if (!config.configured) {
+    if (config.hasApiKey && !config.externalAllowed) {
+      return {
+        draft: null,
+        model: null,
+        warning:
+          "An LLM key is set, but external model sends are off (CHORUS_ALLOW_EXTERNAL_LLM). Grouping used the wording on this machine.",
+      };
+    }
+    return { draft: null, model: null, warning: null };
+  }
+  const { assertRateLimit, LIMITS } = await import("@/lib/limits");
+  assertRateLimit("llm:global", LIMITS.llmCallsGlobalPerHour, 60 * 60 * 1000);
   const lens = options?.lens ?? lensById("themes");
   const buckets = resolveBucketLabels(lens, options?.bucketLabels ?? null);
+  // Cap payload size so one analyze cannot ship the whole room to a paid provider.
+  const outbound = items.slice(0, LIMITS.maxModelItems).map((item) => ({
+    id: item.id,
+    text: clip(item.text, 400),
+  }));
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 45_000);
@@ -365,10 +396,10 @@ export async function groupWithModel(
           {
             role: "user",
             content: JSON.stringify({
-              discussionPrompt: prompt,
+              discussionPrompt: clip(prompt, 280),
               lens: lens.id,
               buckets,
-              responses: items,
+              responses: outbound,
               jsonShape: jsonShapeFor(lens),
             }),
           },

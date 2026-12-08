@@ -249,7 +249,7 @@ function mustHost(db: DB, code: string, hostKey: string) {
   if (!secretsMatch(hostKey, room.hostKey)) {
     throw new ChorusError("That host key does not open this room.", 401);
   }
-  room.hostKey = hashedForm(hostKey, room.hostKey);
+  room.hostKey = hashedForm(hostKey);
   return room;
 }
 
@@ -264,7 +264,7 @@ function mustParticipant(db: DB, room: Room, token: string) {
     (item) => item.roomId === room.id && secretsMatch(token, item.token),
   );
   if (!participant) throw new ChorusError("This seat is no longer valid. Join again.", 401);
-  participant.token = hashedForm(token, participant.token);
+  participant.token = hashedForm(token);
   return participant;
 }
 
@@ -545,6 +545,7 @@ export async function resetStoreForTests() {
 
 export async function createRoom(input: CreateRoomInput, clientId = "local") {
   assertRateLimit(`create:${clientId}`, LIMITS.createRoomPerHour, 60 * 60 * 1000);
+  assertRateLimit("create:global", LIMITS.createRoomGlobalPerHour, 60 * 60 * 1000);
   const title = cleanLine(input.title, "The title", 80);
   const prompt = cleanLine(input.prompt, "The prompt", 280);
   const kind: RoundKind = input.kind === "sort_race" ? "sort_race" : "discussion";
@@ -598,6 +599,7 @@ export async function joinRoom(
     LIMITS.joinPerMinute,
     60 * 1000,
   );
+  assertRateLimit("join:global", LIMITS.joinGlobalPerMinute, 60 * 1000);
   const clientKey = cleanClientKey(options?.clientKey);
   const clientKeyHash = clientKey ? hashSecret(clientKey) : null;
   return await updateDb((db) => {
@@ -997,6 +999,8 @@ export async function analyzeRound(
 ) {
   const db = await readDb();
   const room = mustHost(db, code, hostKey);
+  assertRateLimit(`analyze:room:${room.id}`, LIMITS.analyzePerRoomPerHour, 60 * 60 * 1000);
+  assertRateLimit("analyze:global", LIMITS.analyzeGlobalPerHour, 60 * 60 * 1000);
   const round = roundId
     ? db.rounds.find((item) => item.id === roundId && item.roomId === room.id)
     : latestRound(db, room);
@@ -1131,6 +1135,7 @@ export async function ensureDemo() {
  */
 export async function openSample(clientId = "local") {
   assertRateLimit(`sample:${clientId}`, LIMITS.openSamplePerHour, 60 * 60 * 1000);
+  assertRateLimit("sample:global", LIMITS.openSampleGlobalPerHour, 60 * 60 * 1000);
   return await updateDb((db) => {
     assertRoomCapacity(db);
     const sample = insertSampleRoom(db, "full", { code: makeCode(db) });

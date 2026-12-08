@@ -5,11 +5,18 @@ export const LIMITS = {
   maxParticipantsPerRoom: 100,
   maxResponsesPerRound: 600,
   maxSortRunsPerRound: 100,
+  maxModelItems: 80,
   roomCodeLength: 8,
   createRoomPerHour: 12,
+  createRoomGlobalPerHour: 40,
   openSamplePerHour: 20,
+  openSampleGlobalPerHour: 60,
   joinPerMinute: 40,
+  joinGlobalPerMinute: 200,
   writePerMinute: 90,
+  analyzePerRoomPerHour: 8,
+  analyzeGlobalPerHour: 40,
+  llmCallsGlobalPerHour: 30,
 } as const;
 
 type Bucket = { times: number[] };

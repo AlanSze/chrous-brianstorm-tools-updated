@@ -18,23 +18,15 @@ function digestsEqual(left: string, right: string) {
 }
 
 /**
- * Compare a plaintext secret to a stored value.
- * Accepts either a SHA-256 hex digest or a legacy plaintext hex secret
- * so rooms created before hashing still open after upgrade.
+ * Compare a plaintext secret to a stored SHA-256 digest.
+ * The digest itself is never accepted as the secret.
  */
 export function secretsMatch(given: string, stored: string) {
   if (!given || !stored) return false;
-  const hashed = hashSecret(given);
-  if (digestsEqual(hashed, stored)) return true;
-  // Legacy rows stored the plaintext hex secret directly.
-  if (given.length === stored.length && given.length >= 24) {
-    return digestsEqual(given, stored);
-  }
-  return false;
+  return digestsEqual(hashSecret(given), stored);
 }
 
-/** Prefer a hashed form when rewriting a matched legacy secret. */
-export function hashedForm(given: string, stored: string) {
-  if (digestsEqual(hashSecret(given), stored)) return stored;
+/** Normalize a verified secret to its hashed storage form. */
+export function hashedForm(given: string) {
   return hashSecret(given);
 }

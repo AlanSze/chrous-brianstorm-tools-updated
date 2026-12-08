@@ -34,12 +34,24 @@ export function seatOf(request: Request) {
   return token || null;
 }
 
-/** Coarse client identity for rate limits (never trusted for authorization). */
+/**
+ * Coarse client identity for rate limits (never trusted for authorization).
+ * Prefer edge-set headers. When X-Forwarded-For is present, use the rightmost
+ * value (the hop the trusted proxy appended) — never the client-controlled first.
+ */
 export function clientIdOf(request: Request) {
-  const forwarded = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
-  if (forwarded) return forwarded.slice(0, 80);
   const real = request.headers.get("x-real-ip")?.trim();
   if (real) return real.slice(0, 80);
+  const cf = request.headers.get("cf-connecting-ip")?.trim();
+  if (cf) return cf.slice(0, 80);
+  const forwarded = request.headers
+    .get("x-forwarded-for")
+    ?.split(",")
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (forwarded && forwarded.length > 0) {
+    return forwarded[forwarded.length - 1]!.slice(0, 80);
+  }
   return "local";
 }
 
