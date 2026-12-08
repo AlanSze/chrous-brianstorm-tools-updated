@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -93,7 +94,7 @@ export function HomeScreen() {
     event.preventDefault();
     const next = code.trim().toUpperCase();
     if (next.length < 4) {
-      toast.error("Room codes are four characters.");
+      toast.error("Enter the full room code from the board.");
       return;
     }
     router.push(`/join/${next}`);
@@ -103,25 +104,33 @@ export function HomeScreen() {
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-12 px-4 py-8 sm:px-6">
       <header className="flex flex-wrap items-center justify-between gap-4">
         <Brand />
-        <Button
-          variant="outline"
-          size="touch"
-          onClick={() => {
-            void (async () => {
-              try {
-                const room = await api<{ code: string; hostKey: string }>("/api/demo", {
-                  method: "POST",
-                });
-                localStorage.setItem(`chorus.host.${room.code}`, room.hostKey);
-                router.push(`/host/${room.code}`);
-              } catch (error) {
-                toast.error(error instanceof Error ? error.message : "Could not open the sample.");
-              }
-            })();
-          }}
-        >
-          Open the sample
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Link
+            href="/guide"
+            className="inline-flex h-11 items-center justify-center rounded-lg border border-border bg-background px-4 text-base font-medium hover:bg-muted"
+          >
+            Teacher guide
+          </Link>
+          <Button
+            variant="outline"
+            size="touch"
+            onClick={() => {
+              void (async () => {
+                try {
+                  const room = await api<{ code: string; hostKey: string }>("/api/demo", {
+                    method: "POST",
+                  });
+                  localStorage.setItem(`chorus.host.${room.code}`, room.hostKey);
+                  router.push(`/host/${room.code}`);
+                } catch (error) {
+                  toast.error(error instanceof Error ? error.message : "Could not open the sample.");
+                }
+              })();
+            }}
+          >
+            Open the sample
+          </Button>
+        </div>
       </header>
 
       <section className="grid items-center gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
@@ -272,7 +281,7 @@ export function HomeScreen() {
                   id="code"
                   value={code}
                   onChange={(event) => setCode(event.target.value.toUpperCase())}
-                  maxLength={6}
+                  maxLength={8}
                   autoCapitalize="characters"
                   autoComplete="off"
                   placeholder="DEMO"
