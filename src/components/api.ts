@@ -1,3 +1,5 @@
+import { ensureClientKey } from "@/components/stored";
+
 export class ApiError extends Error {
   status: number;
 
@@ -14,6 +16,13 @@ export async function api<T>(
 ): Promise<T> {
   const headers = new Headers(init?.headers);
   if (init?.json !== undefined) headers.set("content-type", "application/json");
+  if (typeof window !== "undefined") {
+    try {
+      headers.set("x-chorus-client", ensureClientKey());
+    } catch {
+      // SSR or blocked storage — server falls back to anon + global limits.
+    }
+  }
   const response = await fetch(url, {
     method: init?.method ?? (init?.json === undefined ? "GET" : "POST"),
     headers,

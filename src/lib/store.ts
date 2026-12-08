@@ -659,6 +659,7 @@ export async function submitResponse(
   clientId = "local",
 ) {
   assertRateLimit(`write:${clientId}`, LIMITS.writePerMinute, 60 * 1000);
+  assertRateLimit("write:global", LIMITS.writeGlobalPerMinute, 60 * 1000);
   const clean = cleanResponse(text);
   return await updateDb((db) => {
     const room = mustRoom(db, code);
@@ -723,10 +724,21 @@ export async function setLatestLocked(code: string, hostKey: string, locked: boo
   });
 }
 
+function assertCanOpenRound(db: DB, room: Room) {
+  const count = db.rounds.filter((round) => round.roomId === room.id).length;
+  if (count >= LIMITS.maxRoundsPerRoom) {
+    throw new ChorusError("This room already has as many rounds as it can hold.", 403);
+  }
+  assertRateLimit(`round:room:${room.id}`, LIMITS.openRoundPerRoomPerHour, 60 * 60 * 1000);
+  assertRateLimit(`host:${room.id}`, LIMITS.hostActionPerRoomPerHour, 60 * 60 * 1000);
+  assertRateLimit("host:global", LIMITS.hostActionGlobalPerHour, 60 * 60 * 1000);
+}
+
 export async function openRound(code: string, hostKey: string, prompt: string) {
   const clean = cleanLine(prompt, "The prompt", 280);
   return await updateDb((db) => {
     const room = mustHost(db, code, hostKey);
+    assertCanOpenRound(db, room);
     for (const round of db.rounds) {
       if (round.roomId === room.id && round.status === "open") round.status = "locked";
     }
@@ -754,6 +766,7 @@ export async function openSortRace(code: string, hostKey: string, input: OpenSor
   const sortRace = buildSortConfig({ ...input, prompt });
   return await updateDb((db) => {
     const room = mustHost(db, code, hostKey);
+    assertCanOpenRound(db, room);
     for (const round of db.rounds) {
       if (round.roomId === room.id && round.status === "open") round.status = "locked";
     }
@@ -796,6 +809,7 @@ export async function submitSortRace(
   clientId = "local",
 ) {
   assertRateLimit(`write:${clientId}`, LIMITS.writePerMinute, 60 * 1000);
+  assertRateLimit("write:global", LIMITS.writeGlobalPerMinute, 60 * 1000);
   return await updateDb((db) => {
     const room = mustRoom(db, code);
     const participant = mustParticipant(db, room, token);

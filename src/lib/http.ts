@@ -1,3 +1,4 @@
+import { createHash } from "crypto";
 import { connection } from "next/server";
 import { ChorusError } from "@/lib/errors";
 
@@ -34,13 +35,22 @@ export function seatOf(request: Request) {
   return token || null;
 }
 
+function digest(value: string) {
+  return createHash("sha256").update(value, "utf8").digest("hex").slice(0, 24);
+}
+
 /**
- * Coarse client identity for rate limits (never trusted for authorization).
- * Do not read X-Forwarded-For, X-Real-IP, or CF-Connecting-IP — callers can
- * spoof those. Anonymous write routes rely on global rate limits instead.
+ * Rate-limit identity that does not trust spoofable IP headers.
+ * Prefer host key / seat token when present; otherwise a stable browser
+ * client key sent as x-chorus-client (same value join already uses).
  */
 export function clientIdOf(request: Request) {
-  void request;
+  const host = hostKeyOf(request);
+  if (host.length >= 24) return `host:${digest(host)}`;
+  const seat = seatOf(request);
+  if (seat && seat.length >= 24) return `seat:${digest(seat)}`;
+  const client = request.headers.get("x-chorus-client")?.trim() ?? "";
+  if (/^[A-Za-z0-9_-]{16,80}$/.test(client)) return `device:${digest(client)}`;
   return "anon";
 }
 
